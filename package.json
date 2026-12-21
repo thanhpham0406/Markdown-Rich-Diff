@@ -1,0 +1,146 @@
+{
+  "name": "vscode-md-diff",
+  "displayName": "Markdown Rich Diff Preview",
+  "description": "Review Git diffs of Markdown files in rendered preview mode with Inline, Side-by-side, Mermaid diagram diff, TOC, and syntax highlighting.",
+  "version": "0.4.0",
+  "publisher": "thanhpham0406",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/thanhpham0406/Markdown-Rich-Diff.git"
+  },
+  "homepage": "https://github.com/thanhpham0406/Markdown-Rich-Diff#readme",
+  "bugs": {
+    "url": "https://github.com/thanhpham0406/Markdown-Rich-Diff/issues"
+  },
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#181e2c",
+    "theme": "dark"
+  },
+  "keywords": [
+    "markdown",
+    "diff",
+    "preview",
+    "git",
+    "mermaid",
+    "review",
+    "rendered diff",
+    "rich diff"
+  ],
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Visualization",
+    "SCM Providers"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "mdRenderedDiff.open",
+        "title": "Open Rendered Diff",
+        "category": "Markdown Rich Diff Preview",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "mdRenderedDiff.selectBaseRef",
+        "title": "Compare Against Branch or Commit...",
+        "category": "Markdown Rich Diff Preview"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "mdRenderedDiff.open",
+        "key": "ctrl+alt+d",
+        "mac": "cmd+alt+d",
+        "when": "editorLangId == markdown"
+      }
+    ],
+    "configuration": {
+      "title": "Markdown Rich Diff Preview",
+      "properties": {
+        "mdRenderedDiff.defaultViewMode": {
+          "type": "string",
+          "enum": [
+            "inline",
+            "side-by-side"
+          ],
+          "default": "inline",
+          "markdownDescription": "Default layout when opening a rendered Markdown diff (`inline` or `side-by-side`)."
+        },
+        "mdRenderedDiff.defaultShowToc": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Automatically open the Table of Contents (TOC) sidebar when opening a diff tab."
+        },
+        "mdRenderedDiff.defaultOnlyChanges": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Hide unchanged blocks by default when opening a diff tab."
+        },
+        "mdRenderedDiff.defaultMermaidView": {
+          "type": "string",
+          "enum": [
+            "both",
+            "diagram",
+            "code"
+          ],
+          "default": "both",
+          "markdownDescription": "Default display mode for modified Mermaid diagrams (`both`, `diagram`, or `code`)."
+        },
+        "mdRenderedDiff.autoRefresh": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Automatically refresh the diff preview when the Markdown file changes in the editor or on disk."
+        }
+      }
+    },
+    "menus": {
+      "editor/title": [
+        {
+          "command": "mdRenderedDiff.open",
+          "when": "resourceLangId == markdown",
+          "group": "navigation"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "mdRenderedDiff.open",
+          "when": "resourceExtname == .md",
+          "group": "navigation"
+        }
+      ],
+      "scm/resourceState/context": [
+        {
+          "command": "mdRenderedDiff.open",
+          "when": "resourceExtname == .md",
+          "group": "inline"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "copy-assets": "node -e \"const fs=require('fs'); fs.mkdirSync('dist/media',{recursive:true}); fs.copyFileSync('node_modules/mermaid/dist/mermaid.min.js','dist/media/mermaid.min.js');\"",
+    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js --sourcemap && npm run copy-assets",
+    "typecheck": "tsc --noEmit",
+    "test": "esbuild test/markdownDiff.test.ts --bundle --platform=node --format=cjs --outfile=dist/test.cjs && node --test dist/test.cjs",
+    "package": "npm run build && vsce package --allow-missing-repository"
+  },
+  "dependencies": {
+    "diff": "^7.0.0",
+    "highlight.js": "^11.11.1",
+    "markdown-it": "^14.1.0",
+    "mermaid": "^11.4.1"
+  },
+  "devDependencies": {
+    "@types/diff": "^7.0.0",
+    "@types/markdown-it": "^14.1.2",
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^3.3.2",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.3"
+  }
+}

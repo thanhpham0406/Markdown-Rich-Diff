@@ -1,0 +1,1522 @@
+import * as crypto from 'crypto';
+import { RenderedDiffResult } from './markdownDiff';
+
+export type ViewMode = 'inline' | 'side-by-side';
+
+export interface WebviewRenderOptions {
+  fileName: string;
+  relativePath: string;
+  baseRefLabel: string;
+  isNewFile: boolean;
+  isGitRepo: boolean;
+  warning?: string;
+  mode: ViewMode;
+  onlyChanges: boolean;
+  tocOpen: boolean;
+  cspSource: string;
+  mermaidScriptUri?: string;
+  diff: RenderedDiffResult;
+}
+
+const ICONS = {
+  toc: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>',
+  branch: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>',
+  chevronDown: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>',
+  filter: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>',
+  inline: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="13" x2="16" y2="13"/></svg>',
+  columns: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/></svg>',
+  up: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>',
+  down: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>',
+  refresh: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>',
+  close: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
+};
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function buildSideBySideHtml(diff: RenderedDiffResult, baseRefLabel: string): string {
+  const rows = diff.sideBySideRows
+    .map((row) => {
+      const changeAttr =
+        row.changeIndex !== undefined ? ` data-change-idx="${row.changeIndex}"` : '';
+      const sectionHasChanges =
+        row.sectionIndex !== undefined ? (diff.toc[row.sectionIndex]?.hasChanges ?? false) : false;
+      const filterClass =
+        row.kind === 'equal'
+          ? row.isHeading && sectionHasChanges
+            ? ' diff-heading-ctx'
+            : ' diff-equal'
+          : '';
+      const isCardRow =
+        row.leftHtml.includes('mermaid-card') ||
+        row.rightHtml.includes('mermaid-card') ||
+        row.leftHtml.includes('md-frontmatter') ||
+        row.rightHtml.includes('md-frontmatter');
+      const cardClass = isCardRow ? ' sbs-card-row' : '';
+      const rowClass = `sbs-row sbs-${row.kind}${filterClass}${cardClass}`;
+      const leftClass = `sbs-cell sbs-left${row.kind === 'removed' || row.kind === 'modified' ? ' sbs-del' : ''}${!row.leftHtml ? ' sbs-empty' : ''}`;
+      const rightClass = `sbs-cell sbs-right${row.kind === 'added' || row.kind === 'modified' ? ' sbs-ins' : ''}${!row.rightHtml ? ' sbs-empty' : ''}`;
+      return `<div class="${rowClass}"${changeAttr}>
+        <div class="${leftClass}">${row.leftHtml}</div>
+        <div class="${rightClass}">${row.rightHtml}</div>
+      </div>`;
+    })
+    .join('\n');
+
+  return `<div class="sbs-header">
+    <div class="sbs-col-title"><span class="dot dot-del"></span>${escapeHtml(baseRefLabel)} <span class="muted">Old</span></div>
+    <div class="sbs-col-title"><span class="dot dot-ins"></span>Working Tree <span class="muted">New</span></div>
+  </div>
+  <div class="sbs-body">${rows}</div>`;
+}
+
+function buildTocHtml(diff: RenderedDiffResult): string {
+  if (diff.toc.length === 0) {
+    return '<div class="toc-empty">No headings</div>';
+  }
+  return diff.toc
+    .map((item) => {
+      const dot = item.hasChanges
+        ? '<span class="toc-dot" title="Section has changes"></span>'
+        : '<span class="toc-dot-placeholder"></span>';
+      return `<a class="toc-item toc-l${item.level}${item.hasChanges ? ' toc-changed' : ''}" href="#${item.id}" data-toc-id="${item.id}">${dot}<span class="toc-text">${escapeHtml(item.text)}</span></a>`;
+    })
+    .join('\n');
+}
+
+export function buildWebviewHtml(options: WebviewRenderOptions): string {
+  const nonce = crypto.randomBytes(16).toString('base64');
+  const {
+    fileName,
+    relativePath,
+    baseRefLabel,
+    isNewFile,
+    isGitRepo,
+    warning,
+    mode,
+    onlyChanges,
+    tocOpen,
+    cspSource,
+    mermaidScriptUri,
+    diff,
+  } = options;
+
+  const badgeText = !isGitRepo
+    ? 'Not a Git repo'
+    : isNewFile
+      ? `New · ${diff.stats.changes}`
+      : diff.hasChanges
+        ? `${diff.stats.changes} change${diff.stats.changes === 1 ? '' : 's'}`
+        : 'Clean';
+
+  const badgeClass = !isGitRepo
+    ? 'badge badge-warn'
+    : diff.hasChanges
+      ? 'badge badge-changed'
+      : 'badge badge-clean';
+
+  const bannerHtml = warning
+    ? `<div class="banner banner-warn">${escapeHtml(warning)}</div>`
+    : !diff.hasChanges
+      ? `<div class="banner banner-info">File matches ${escapeHtml(baseRefLabel)}. No differences found.</div>`
+      : '';
+
+  const sideBySideHtml = buildSideBySideHtml(diff, baseRefLabel);
+  const tocHtml = buildTocHtml(diff);
+  const mermaidTag =
+    diff.hasMermaid && mermaidScriptUri
+      ? `<script nonce="${nonce}" src="${mermaidScriptUri}"></script>`
+      : '';
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${cspSource} https: data:; style-src 'unsafe-inline'; script-src 'nonce-${nonce}' ${cspSource};" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Diff: ${escapeHtml(fileName)}</title>
+  <style>
+    :root {
+      --ins-bg: rgba(46, 160, 67, 0.24);
+      --ins-line-bg: rgba(46, 160, 67, 0.08);
+      --ins-border: #3fb950;
+      --del-bg: rgba(248, 81, 73, 0.24);
+      --del-line-bg: rgba(248, 81, 73, 0.08);
+      --del-border: #f85149;
+      --mod-border: #d29922;
+      --border-subtle: rgba(128, 128, 128, 0.16);
+      --border-strong: rgba(128, 128, 128, 0.28);
+      --surface-1: var(--vscode-editorWidget-background, rgba(128, 128, 128, 0.06));
+      --surface-2: rgba(128, 128, 128, 0.12);
+      --surface-hover: rgba(128, 128, 128, 0.18);
+      --code-bg: var(--vscode-textCodeBlock-background, rgba(128, 128, 128, 0.11));
+      --active-outline: var(--vscode-focusBorder, #007fd4);
+      --accent-bg: var(--vscode-button-background, #0e639c);
+      --accent-fg: var(--vscode-button-foreground, #ffffff);
+      --toolbar-h: 44px;
+    }
+
+    body.vscode-light {
+      --ins-bg: rgba(46, 160, 67, 0.22);
+      --ins-line-bg: rgba(46, 160, 67, 0.09);
+      --del-bg: rgba(248, 81, 73, 0.2);
+      --del-line-bg: rgba(248, 81, 73, 0.08);
+      --border-subtle: rgba(0, 0, 0, 0.1);
+      --border-strong: rgba(0, 0, 0, 0.18);
+      --surface-2: rgba(0, 0, 0, 0.06);
+      --surface-hover: rgba(0, 0, 0, 0.1);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+      font-size: var(--vscode-font-size, 14px);
+      line-height: 1.65;
+      color: var(--vscode-editor-foreground);
+      background: var(--vscode-editor-background);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Toolbar */
+    .toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      min-height: var(--toolbar-h);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 14px;
+      background: var(--vscode-editor-background);
+      border-bottom: 1px solid var(--border-subtle);
+      backdrop-filter: blur(8px);
+    }
+
+    .toolbar-left,
+    .toolbar-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .toolbar-sep {
+      width: 1px;
+      height: 16px;
+      background: var(--border-subtle);
+      margin: 0 2px;
+    }
+
+    .file-path {
+      font-weight: 600;
+      font-size: 13px;
+      letter-spacing: -0.01em;
+      opacity: 0.92;
+    }
+
+    .badge {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+    }
+
+    .badge-changed {
+      background: rgba(210, 153, 34, 0.16);
+      color: #e3b341;
+    }
+
+    body.vscode-light .badge-changed {
+      color: #9a6700;
+    }
+
+    .badge-clean {
+      background: rgba(46, 160, 67, 0.16);
+      color: #3fb950;
+    }
+
+    body.vscode-light .badge-clean {
+      color: #1a7f37;
+    }
+
+    .badge-warn {
+      background: rgba(248, 81, 73, 0.16);
+      color: #f85149;
+    }
+
+    /* Ghost & Icon buttons */
+    button {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      background: transparent;
+      color: var(--vscode-editor-foreground);
+      border: 1px solid transparent;
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      opacity: 0.85;
+      transition: background 0.12s ease, opacity 0.12s ease, color 0.12s ease;
+    }
+
+    button:hover:not(:disabled) {
+      background: var(--surface-hover);
+      opacity: 1;
+    }
+
+    button.active {
+      background: var(--surface-2);
+      color: var(--vscode-editor-foreground);
+      opacity: 1;
+      border-color: var(--border-subtle);
+    }
+
+    button:disabled {
+      opacity: 0.3;
+      cursor: default;
+    }
+
+    .icon-only {
+      padding: 5px 6px;
+    }
+
+    .ref-btn {
+      font-family: var(--vscode-editor-font-family, monospace);
+      font-size: 11.5px;
+      background: var(--surface-2);
+      padding: 3px 8px;
+      opacity: 0.92;
+    }
+
+    /* Segmented control */
+    .segmented {
+      display: inline-flex;
+      align-items: center;
+      background: var(--surface-2);
+      padding: 2px;
+      border-radius: 7px;
+      gap: 2px;
+    }
+
+    .segmented button {
+      border: none;
+      border-radius: 5px;
+      padding: 3px 9px;
+      font-size: 11.5px;
+      opacity: 0.72;
+    }
+
+    .segmented button:hover:not(.active) {
+      background: rgba(128, 128, 128, 0.14);
+      opacity: 0.95;
+    }
+
+    .segmented button.active {
+      background: var(--accent-bg);
+      color: var(--accent-fg);
+      opacity: 1;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+    }
+
+    .nav-counter {
+      font-size: 11.5px;
+      font-variant-numeric: tabular-nums;
+      min-width: 36px;
+      text-align: center;
+      opacity: 0.7;
+    }
+
+    .banner {
+      padding: 8px 16px;
+      font-size: 12.5px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .banner-info {
+      background: rgba(56, 139, 253, 0.08);
+    }
+
+    .banner-warn {
+      background: rgba(248, 81, 73, 0.1);
+    }
+
+    .dot {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .dot-del { background: var(--del-border); }
+    .dot-ins { background: var(--ins-border); }
+
+    .muted {
+      opacity: 0.55;
+      font-weight: 400;
+    }
+
+    /* Workspace & TOC sidebar */
+    .workspace {
+      display: flex;
+      min-height: calc(100vh - var(--toolbar-h));
+    }
+
+    .toc-sidebar {
+      width: 236px;
+      flex-shrink: 0;
+      border-right: 1px solid var(--border-subtle);
+      padding: 14px 10px;
+      position: sticky;
+      top: var(--toolbar-h);
+      max-height: calc(100vh - var(--toolbar-h));
+      overflow-y: auto;
+    }
+
+    .toc-title {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      opacity: 0.55;
+      font-weight: 600;
+      margin-bottom: 8px;
+      padding: 0 8px;
+    }
+
+    .toc-empty {
+      font-size: 12px;
+      opacity: 0.5;
+      padding: 4px 8px;
+    }
+
+    .toc-item {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 4px 8px;
+      border-radius: 5px;
+      color: var(--vscode-editor-foreground);
+      text-decoration: none;
+      font-size: 12.5px;
+      line-height: 1.45;
+      opacity: 0.72;
+      transition: background 0.1s ease, opacity 0.1s ease;
+    }
+
+    .toc-item:hover {
+      background: var(--surface-hover);
+      opacity: 1;
+    }
+
+    .toc-item.toc-changed {
+      font-weight: 600;
+      opacity: 0.96;
+    }
+
+    .toc-l2 { padding-left: 16px; }
+    .toc-l3 { padding-left: 26px; }
+    .toc-l4 { padding-left: 36px; }
+
+    .toc-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--mod-border);
+      flex-shrink: 0;
+    }
+
+    .toc-dot-placeholder {
+      width: 6px;
+      flex-shrink: 0;
+    }
+
+    .toc-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .content {
+      flex: 1;
+      min-width: 0;
+      padding: 0 24px 72px;
+    }
+
+    .inline-view {
+      max-width: 880px;
+      margin: 20px auto 0;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    .only-changes .diff-equal {
+      display: none !important;
+    }
+
+    /* Markdown typography */
+    .markdown-body h1,
+    .markdown-body h2,
+    .markdown-body h3,
+    .markdown-body h4 {
+      margin-top: 1.4em;
+      margin-bottom: 0.5em;
+      line-height: 1.3;
+      letter-spacing: -0.015em;
+      scroll-margin-top: 84px;
+    }
+
+    .markdown-body h1 {
+      font-size: 1.7em;
+      padding-bottom: 0.3em;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .markdown-body h2 {
+      font-size: 1.32em;
+    }
+
+    .markdown-body h3 {
+      font-size: 1.1em;
+    }
+
+    .markdown-body p {
+      margin: 0.65em 0;
+    }
+
+    .markdown-body ul,
+    .markdown-body ol {
+      padding-left: 1.6em;
+      margin: 0.6em 0;
+    }
+
+    .markdown-body li {
+      margin: 0.28em 0;
+    }
+
+    .task-checkbox {
+      margin-right: 5px;
+      vertical-align: middle;
+      accent-color: var(--ins-border);
+    }
+
+    .markdown-body img {
+      max-width: 100%;
+      height: auto;
+      border-radius: 6px;
+      cursor: zoom-in;
+      border: 1px solid var(--border-subtle);
+    }
+
+    .markdown-body blockquote {
+      margin: 0.8em 0;
+      padding: 4px 14px;
+      border-left: 3px solid var(--border-strong);
+      opacity: 0.88;
+    }
+
+    .markdown-body code {
+      font-family: var(--vscode-editor-font-family, monospace);
+      font-size: 0.88em;
+      background: var(--code-bg);
+      padding: 1.5px 5px;
+      border-radius: 4px;
+    }
+
+    .markdown-body pre {
+      background: var(--code-bg);
+      padding: 12px 14px;
+      border-radius: 7px;
+      overflow-x: auto;
+      line-height: 1.55;
+      border: 1px solid var(--border-subtle);
+    }
+
+    .markdown-body pre code {
+      background: transparent;
+      padding: 0;
+    }
+
+    .markdown-body table {
+      border-collapse: collapse;
+      width: 100%;
+      margin: 0.9em 0;
+      font-size: 0.94em;
+    }
+
+    .markdown-body th,
+    .markdown-body td {
+      border: 1px solid var(--border-subtle);
+      padding: 7px 11px;
+      text-align: left;
+      vertical-align: top;
+    }
+
+    .markdown-body th {
+      background: var(--surface-2);
+      font-weight: 600;
+      font-size: 0.9em;
+    }
+
+    .markdown-body hr {
+      border: none;
+      border-top: 1px solid var(--border-subtle);
+      margin: 1.6em 0;
+    }
+
+    /* Highlight.js tokens */
+    .hljs-keyword, .hljs-selector-tag, .hljs-title.function_ { color: #c678dd; }
+    .hljs-string, .hljs-attr, .hljs-addition { color: #98c379; }
+    .hljs-number, .hljs-literal, .hljs-type { color: #d19a66; }
+    .hljs-comment, .hljs-quote { color: #7f848e; font-style: italic; }
+    .hljs-variable, .hljs-name, .hljs-deletion { color: #e06c75; }
+    .hljs-built_in, .hljs-title { color: #61afef; }
+    body.vscode-light .hljs-keyword, body.vscode-light .hljs-selector-tag { color: #a626a4; }
+    body.vscode-light .hljs-string, body.vscode-light .hljs-attr { color: #50a14f; }
+    body.vscode-light .hljs-number, body.vscode-light .hljs-literal, body.vscode-light .hljs-type { color: #986801; }
+    body.vscode-light .hljs-variable, body.vscode-light .hljs-name { color: #e45649; }
+    body.vscode-light .hljs-built_in, body.vscode-light .hljs-title { color: #4078f2; }
+
+    /* Frontmatter key-value card */
+    .md-frontmatter {
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      overflow: hidden;
+      margin-bottom: 14px;
+      background: var(--surface-1);
+    }
+
+    .md-frontmatter.fm-changed {
+      border-left: 3px solid var(--mod-border);
+    }
+
+    .md-frontmatter summary {
+      cursor: pointer;
+      font-size: 11.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      opacity: 0.72;
+      padding: 7px 12px;
+      background: var(--surface-2);
+      user-select: none;
+    }
+
+    .fm-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 0 !important;
+      font-size: 12.5px !important;
+    }
+
+    .fm-table td {
+      border: none !important;
+      border-top: 1px solid var(--border-subtle) !important;
+      padding: 5px 12px !important;
+    }
+
+    .fm-key {
+      width: 120px;
+      font-family: var(--vscode-editor-font-family, monospace);
+      font-size: 12px;
+      opacity: 0.6;
+      white-space: nowrap;
+    }
+
+    .fm-val {
+      font-family: var(--vscode-editor-font-family, monospace);
+      font-size: 12px;
+    }
+
+    .fm-row-del { background: var(--del-line-bg); }
+    .fm-row-ins { background: var(--ins-line-bg); }
+
+    .md-fm-code {
+      margin: 0 !important;
+      padding: 8px 12px !important;
+      border: none !important;
+      background: transparent !important;
+      font-family: var(--vscode-editor-font-family, monospace);
+      font-size: 12px;
+      white-space: pre-wrap;
+    }
+
+    /* Mermaid flat card */
+    .mermaid-card {
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      overflow: hidden;
+      margin: 8px 0;
+      background: var(--surface-1);
+    }
+
+    .mermaid-card-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 6px 10px;
+      background: var(--surface-2);
+      border-bottom: 1px solid var(--border-subtle);
+      font-size: 12px;
+    }
+
+    .mermaid-label {
+      font-weight: 600;
+      font-size: 11.5px;
+      opacity: 0.8;
+      letter-spacing: 0.01em;
+    }
+
+    .mermaid-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .mermaid-mode-group button {
+      padding: 2px 8px;
+      font-size: 11px;
+    }
+
+    .mermaid-zoom-btn {
+      padding: 3px 7px;
+      font-size: 11px;
+    }
+
+    .mermaid-visual {
+      padding: 16px 14px;
+      overflow-x: auto;
+      background: var(--vscode-editor-background);
+    }
+
+    .mermaid-compare {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      padding: 12px;
+    }
+
+    .mermaid-pane {
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      padding: 10px;
+      overflow-x: auto;
+      min-width: 0;
+      background: var(--surface-1);
+    }
+
+    .mermaid-pane-old { border-top: 2px solid var(--del-border); }
+    .mermaid-pane-new { border-top: 2px solid var(--ins-border); }
+
+    .mermaid-pane-title {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      opacity: 0.72;
+      margin-bottom: 10px;
+    }
+
+    .mermaid-render {
+      cursor: zoom-in;
+      display: flex;
+      justify-content: center;
+    }
+
+    .mermaid-render svg {
+      max-width: 100%;
+      height: auto;
+    }
+
+    /* Enhanced Mermaid node styling (crisp accents & subtle depth) */
+    .mermaid-render .node rect,
+    .mermaid-render .node circle,
+    .mermaid-render .node ellipse,
+    .mermaid-render .node polygon,
+    .zoom-canvas .node rect,
+    .zoom-canvas .node circle,
+    .zoom-canvas .node ellipse,
+    .zoom-canvas .node polygon {
+      stroke-width: 1.5px !important;
+      filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.32));
+    }
+
+    body:not(.vscode-light) .mermaid-render .node rect,
+    body:not(.vscode-light) .zoom-canvas .node rect {
+      fill: #211f29 !important;
+      stroke: #e0527c !important;
+    }
+
+    body:not(.vscode-light) .mermaid-render .node polygon,
+    body:not(.vscode-light) .zoom-canvas .node polygon {
+      fill: #241e2e !important;
+      stroke: #a855f7 !important;
+    }
+
+    body:not(.vscode-light) .mermaid-render .actor,
+    body:not(.vscode-light) .zoom-canvas .actor {
+      fill: #23212c !important;
+      stroke: #8b9ab5 !important;
+      filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.3));
+    }
+
+    body:not(.vscode-light) .mermaid-render .edgeLabel rect,
+    body:not(.vscode-light) .zoom-canvas .edgeLabel rect {
+      fill: #2b2d3a !important;
+      opacity: 0.95 !important;
+      rx: 4px;
+      ry: 4px;
+    }
+
+    body.vscode-light .mermaid-render .node rect,
+    body.vscode-light .zoom-canvas .node rect {
+      fill: #ffffff !important;
+      stroke: #3b82f6 !important;
+      filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.08));
+    }
+
+    body.vscode-light .mermaid-render .node polygon,
+    body.vscode-light .zoom-canvas .node polygon {
+      fill: #f5f3ff !important;
+      stroke: #8b5cf6 !important;
+      filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.08));
+    }
+
+    .mermaid-error {
+      padding: 8px 10px;
+      border-radius: 6px;
+      background: var(--del-line-bg);
+      border: 1px solid var(--del-border);
+      font-size: 12px;
+      font-family: var(--vscode-editor-font-family, monospace);
+      white-space: pre-wrap;
+    }
+
+    .mermaid-source {
+      padding: 0;
+      border-top: 1px solid var(--border-subtle);
+    }
+
+    .mermaid-source pre {
+      margin: 0;
+      border: none;
+      border-radius: 0;
+      background: transparent;
+      padding: 10px 14px;
+      font-size: 12.5px;
+    }
+
+    /* Inline diff styles */
+    ins.diff-ins {
+      background: var(--ins-bg);
+      text-decoration: none;
+      border-radius: 3px;
+      padding: 1px 3px;
+    }
+
+    del.diff-del {
+      background: var(--del-bg);
+      text-decoration: line-through;
+      opacity: 0.85;
+      border-radius: 3px;
+      padding: 1px 3px;
+    }
+
+    .diff-block {
+      border-left: 3px solid transparent;
+      padding: 3px 12px;
+      margin: 6px 0;
+      border-radius: 0 6px 6px 0;
+    }
+
+    .diff-block-ins {
+      border-left-color: var(--ins-border);
+      background: var(--ins-line-bg);
+    }
+
+    .diff-block-del {
+      border-left-color: var(--del-border);
+      background: var(--del-line-bg);
+    }
+
+    .diff-block-del p,
+    .diff-block-del li,
+    .diff-block-del h1,
+    .diff-block-del h2,
+    .diff-block-del h3,
+    .diff-block-del h4 {
+      text-decoration: line-through;
+      opacity: 0.82;
+    }
+
+    .diff-block-mod {
+      border-left-color: var(--mod-border);
+    }
+
+    tr.diff-row-ins { background: var(--ins-line-bg); }
+    tr.diff-row-del {
+      background: var(--del-line-bg);
+      text-decoration: line-through;
+      opacity: 0.82;
+    }
+
+    td.diff-cell-ins, th.diff-cell-ins { background: var(--ins-line-bg); }
+    td.diff-cell-del, th.diff-cell-del { background: var(--del-line-bg); }
+
+    li.diff-li-ins {
+      background: var(--ins-line-bg);
+      border-radius: 4px;
+      padding: 1px 5px;
+    }
+
+    li.diff-li-del {
+      background: var(--del-line-bg);
+      text-decoration: line-through;
+      opacity: 0.82;
+      border-radius: 4px;
+      padding: 1px 5px;
+    }
+
+    .diff-code-ins {
+      background: var(--ins-bg);
+      display: inline;
+      border-radius: 2px;
+    }
+
+    .diff-code-del {
+      background: var(--del-bg);
+      text-decoration: line-through;
+      display: inline;
+      border-radius: 2px;
+    }
+
+    /* Side-by-side layout */
+    .sbs-view {
+      max-width: 1480px;
+      margin: 0 auto;
+    }
+
+    .sbs-header {
+      position: sticky;
+      top: var(--toolbar-h);
+      z-index: 50;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 24px;
+      padding: 8px 4px;
+      margin-bottom: 12px;
+      background: var(--vscode-editor-background);
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .sbs-col-title {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      opacity: 0.88;
+    }
+
+    .sbs-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 24px;
+      margin-bottom: 6px;
+      position: relative;
+    }
+
+    .sbs-row::after {
+      content: '';
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 50%;
+      width: 1px;
+      background: var(--border-subtle);
+      pointer-events: none;
+    }
+
+    .sbs-cell {
+      min-width: 0;
+      padding: 4px 12px;
+      border-radius: 6px;
+      overflow-x: auto;
+      border-left: 3px solid transparent;
+    }
+
+    .sbs-del {
+      background: var(--del-line-bg);
+      border-left-color: var(--del-border);
+    }
+
+    .sbs-ins {
+      background: var(--ins-line-bg);
+      border-left-color: var(--ins-border);
+    }
+
+    .sbs-card-row .sbs-cell {
+      background: transparent;
+      padding: 0 0 0 10px;
+      border-radius: 0;
+    }
+
+    .sbs-card-row .sbs-empty {
+      background: rgba(128, 128, 128, 0.03);
+      border-left-color: transparent;
+      border-radius: 6px;
+    }
+
+    .sbs-empty {
+      background: rgba(128, 128, 128, 0.03);
+      border-left-color: transparent;
+    }
+
+    .change-active {
+      outline: 2px solid var(--active-outline);
+      outline-offset: 2px;
+      border-radius: 6px;
+    }
+
+    /* Zoom Lightbox Modal */
+    .zoom-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      background: rgba(0, 0, 0, 0.8);
+      backdrop-filter: blur(4px);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .zoom-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 16px;
+      background: var(--vscode-editor-background);
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .zoom-title {
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .zoom-controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .zoom-level {
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      min-width: 46px;
+      text-align: center;
+      opacity: 0.8;
+    }
+
+    .zoom-stage {
+      flex: 1;
+      overflow: hidden;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: grab;
+      user-select: none;
+    }
+
+    .zoom-stage.dragging { cursor: grabbing; }
+
+    .zoom-canvas {
+      transform-origin: center center;
+      padding: 24px 28px;
+      background: var(--vscode-editor-background);
+      border: 1px solid var(--border-subtle);
+      border-radius: 10px;
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+      width: min(86vw, 1360px);
+      max-height: 82vh;
+      overflow: auto;
+    }
+
+    .zoom-canvas.zoom-is-image {
+      width: auto;
+      max-width: 90vw;
+      padding: 16px;
+    }
+
+    .zoom-canvas .mermaid-pane {
+      padding: 16px 20px;
+      margin-bottom: 14px;
+    }
+
+    .zoom-canvas .mermaid-pane:last-child {
+      margin-bottom: 0;
+    }
+
+    .zoom-canvas .mermaid-render {
+      width: 100%;
+    }
+
+    .zoom-canvas svg {
+      width: 100% !important;
+      max-width: none !important;
+      height: auto !important;
+      display: block;
+    }
+
+    .zoom-canvas img {
+      max-width: 85vw;
+      max-height: 78vh;
+      display: block;
+      border: none;
+    }
+  </style>
+</head>
+<body class="${onlyChanges ? 'only-changes' : ''}">
+  <div class="toolbar">
+    <div class="toolbar-left">
+      <button id="btn-toc" class="${tocOpen ? 'active' : ''}" title="Toggle Table of Contents">${ICONS.toc}<span>TOC</span></button>
+      <span class="toolbar-sep"></span>
+      <span class="file-path" title="${escapeHtml(relativePath)}">${escapeHtml(relativePath)}</span>
+      <button id="btn-ref" class="ref-btn" title="Change base Git ref">${ICONS.branch}<span>${escapeHtml(baseRefLabel)}</span>${ICONS.chevronDown}</button>
+      <span class="${badgeClass}">${escapeHtml(badgeText)}</span>
+    </div>
+    <div class="toolbar-right">
+      <button id="btn-only-changes" class="${onlyChanges ? 'active' : ''}" title="Hide unchanged blocks">${ICONS.filter}<span>Only changes</span></button>
+      <div class="segmented" role="group" aria-label="Diff view mode">
+        <button id="btn-inline" class="${mode === 'inline' ? 'active' : ''}">${ICONS.inline}<span>Inline</span></button>
+        <button id="btn-sbs" class="${mode === 'side-by-side' ? 'active' : ''}">${ICONS.columns}<span>Side-by-side</span></button>
+      </div>
+      <span class="toolbar-sep"></span>
+      <button id="btn-prev" class="icon-only" title="Previous change (p)" ${diff.stats.changes === 0 ? 'disabled' : ''}>${ICONS.up}</button>
+      <span id="nav-counter" class="nav-counter">${diff.stats.changes > 0 ? `0 / ${diff.stats.changes}` : '0 / 0'}</span>
+      <button id="btn-next" class="icon-only" title="Next change (n)" ${diff.stats.changes === 0 ? 'disabled' : ''}>${ICONS.down}</button>
+      <span class="toolbar-sep"></span>
+      <button id="btn-refresh" class="icon-only" title="Refresh diff">${ICONS.refresh}</button>
+    </div>
+  </div>
+  ${bannerHtml}
+  <div class="workspace">
+    <aside id="toc-sidebar" class="toc-sidebar${tocOpen ? '' : ' hidden'}">
+      <div class="toc-title">Contents</div>
+      ${tocHtml}
+    </aside>
+    <main class="content markdown-body">
+      <div id="view-inline" class="inline-view${mode === 'inline' ? '' : ' hidden'}">
+        ${diff.inlineHtml}
+      </div>
+      <div id="view-sbs" class="sbs-view${mode === 'side-by-side' ? '' : ' hidden'}">
+        ${sideBySideHtml}
+      </div>
+    </main>
+  </div>
+
+  <div id="zoom-modal" class="zoom-modal hidden" role="dialog" aria-modal="true">
+    <div class="zoom-toolbar">
+      <span id="zoom-title" class="zoom-title">Diagram Preview</span>
+      <div class="zoom-controls">
+        <button id="zoom-out" type="button" title="Zoom out (-)">−</button>
+        <span id="zoom-level" class="zoom-level">100%</span>
+        <button id="zoom-in" type="button" title="Zoom in (+)">+</button>
+        <button id="zoom-reset" type="button" title="Reset zoom (0)">Reset</button>
+        <span class="toolbar-sep"></span>
+        <button id="zoom-close" type="button" title="Close (Esc)">${ICONS.close}<span>Close</span></button>
+      </div>
+    </div>
+    <div id="zoom-stage" class="zoom-stage">
+      <div id="zoom-canvas" class="zoom-canvas"></div>
+    </div>
+  </div>
+
+  ${mermaidTag}
+  <script nonce="${nonce}">
+    (function () {
+      const vscode = acquireVsCodeApi();
+      const totalChanges = ${diff.stats.changes};
+      let currentMode = ${JSON.stringify(mode)};
+      let onlyChanges = ${JSON.stringify(onlyChanges)};
+      let tocOpen = ${JSON.stringify(tocOpen)};
+      let activeIdx = -1;
+
+      const btnToc = document.getElementById('btn-toc');
+      const tocSidebar = document.getElementById('toc-sidebar');
+      const btnRef = document.getElementById('btn-ref');
+      const btnOnlyChanges = document.getElementById('btn-only-changes');
+      const btnInline = document.getElementById('btn-inline');
+      const btnSbs = document.getElementById('btn-sbs');
+      const viewInline = document.getElementById('view-inline');
+      const viewSbs = document.getElementById('view-sbs');
+      const btnPrev = document.getElementById('btn-prev');
+      const btnNext = document.getElementById('btn-next');
+      const btnRefresh = document.getElementById('btn-refresh');
+      const navCounter = document.getElementById('nav-counter');
+
+      function decodeBase64Utf8(b64) {
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) {
+          bytes[i] = bin.charCodeAt(i);
+        }
+        return new TextDecoder('utf-8').decode(bytes);
+      }
+
+      async function renderMermaidDiagrams() {
+        if (typeof mermaid === 'undefined') {
+          return;
+        }
+        const isDark = document.body.classList.contains('vscode-dark') ||
+          document.body.classList.contains('vscode-high-contrast');
+
+        mermaid.initialize({
+          startOnLoad: false,
+          securityLevel: 'strict',
+          theme: 'base',
+          themeVariables: isDark
+            ? {
+                darkMode: true,
+                background: 'transparent',
+                primaryColor: '#242b38',
+                primaryTextColor: '#e6edf3',
+                primaryBorderColor: '#4c5b75',
+                secondaryColor: '#1c2330',
+                tertiaryColor: '#2d3546',
+                lineColor: '#8b9ab5',
+                edgeLabelBackground: '#1b202b',
+                clusterBkg: '#1c222e',
+                clusterBorder: '#3b465b',
+                actorBkg: '#242b38',
+                actorBorder: '#58a6ff',
+                actorTextColor: '#e6edf3',
+                signalColor: '#8b9ab5',
+                signalTextColor: '#e6edf3',
+                fontFamily: 'var(--vscode-font-family, -apple-system, sans-serif)',
+                fontSize: '13px',
+              }
+            : {
+                darkMode: false,
+                background: 'transparent',
+                primaryColor: '#f3f6fb',
+                primaryTextColor: '#1f2328',
+                primaryBorderColor: '#98a6bd',
+                secondaryColor: '#eaeef5',
+                lineColor: '#59636e',
+                edgeLabelBackground: '#ffffff',
+                actorBkg: '#f3f6fb',
+                actorBorder: '#0969da',
+                actorTextColor: '#1f2328',
+                fontFamily: 'var(--vscode-font-family, -apple-system, sans-serif)',
+                fontSize: '13px',
+              },
+        });
+
+        const nodes = document.querySelectorAll('.mermaid-render[data-mermaid-b64]');
+        let renderSeq = 0;
+        for (const node of nodes) {
+          const b64 = node.getAttribute('data-mermaid-b64');
+          if (!b64) {
+            continue;
+          }
+          const src = decodeBase64Utf8(b64);
+          try {
+            const id = 'mmd-' + (++renderSeq) + '-' + Date.now();
+            const result = await mermaid.render(id, src);
+            node.innerHTML = result.svg;
+          } catch (err) {
+            const msg = err && err.message ? err.message : String(err);
+            node.innerHTML = '<div class="mermaid-error">Mermaid syntax error:\\n' +
+              msg.replace(/</g, '&lt;') + '</div>';
+          }
+        }
+      }
+
+      function applyMermaidCardView(card, view) {
+        const visual = card.querySelector('.mermaid-visual');
+        const source = card.querySelector('.mermaid-source');
+        if (!visual || !source) {
+          return;
+        }
+        card.setAttribute('data-mermaid-view', view);
+        visual.classList.toggle('hidden', view === 'code');
+        source.classList.toggle('hidden', view === 'diagram');
+        card.querySelectorAll('[data-mermaid-view-btn]').forEach((b) => {
+          b.classList.toggle('active', b.getAttribute('data-mermaid-view-btn') === view);
+        });
+      }
+
+      document.querySelectorAll('[data-mermaid-view-btn]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const view = btn.getAttribute('data-mermaid-view-btn');
+          const card = btn.closest('.mermaid-card');
+          if (!card || !view) {
+            return;
+          }
+          const pairId = card.getAttribute('data-mermaid-pair');
+          if (pairId) {
+            document.querySelectorAll('.mermaid-card[data-mermaid-pair="' + CSS.escape(pairId) + '"]').forEach((c) => {
+              applyMermaidCardView(c, view);
+            });
+          } else {
+            applyMermaidCardView(card, view);
+          }
+        });
+      });
+
+      // Zoom Lightbox
+      const zoomModal = document.getElementById('zoom-modal');
+      const zoomTitle = document.getElementById('zoom-title');
+      const zoomStage = document.getElementById('zoom-stage');
+      const zoomCanvas = document.getElementById('zoom-canvas');
+      const zoomLevelEl = document.getElementById('zoom-level');
+      const btnZoomIn = document.getElementById('zoom-in');
+      const btnZoomOut = document.getElementById('zoom-out');
+      const btnZoomReset = document.getElementById('zoom-reset');
+      const btnZoomClose = document.getElementById('zoom-close');
+
+      let zoomScale = 1;
+      let panX = 0;
+      let panY = 0;
+      let isDragging = false;
+      let dragStartX = 0;
+      let dragStartY = 0;
+
+      function updateZoomTransform() {
+        zoomCanvas.style.transform = 'translate(' + panX + 'px, ' + panY + 'px) scale(' + zoomScale + ')';
+        zoomLevelEl.textContent = Math.round(zoomScale * 100) + '%';
+      }
+
+      function openZoomModal(title, htmlContent, isImage) {
+        zoomTitle.textContent = title || 'Preview';
+        zoomCanvas.classList.toggle('zoom-is-image', Boolean(isImage));
+        zoomCanvas.innerHTML = htmlContent;
+        // Remove inline max-width restrictions on cloned Mermaid SVGs so they expand cleanly
+        zoomCanvas.querySelectorAll('svg').forEach((svg) => {
+          svg.style.maxWidth = 'none';
+          svg.removeAttribute('height');
+          svg.setAttribute('width', '100%');
+        });
+        zoomScale = 1;
+        panX = 0;
+        panY = 0;
+        updateZoomTransform();
+        zoomModal.classList.remove('hidden');
+      }
+
+      function closeZoomModal() {
+        zoomModal.classList.add('hidden');
+        zoomCanvas.innerHTML = '';
+      }
+
+      btnZoomIn.addEventListener('click', () => {
+        zoomScale = Math.min(4, +(zoomScale + 0.25).toFixed(2));
+        updateZoomTransform();
+      });
+
+      btnZoomOut.addEventListener('click', () => {
+        zoomScale = Math.max(0.25, +(zoomScale - 0.25).toFixed(2));
+        updateZoomTransform();
+      });
+
+      btnZoomReset.addEventListener('click', () => {
+        zoomScale = 1;
+        panX = 0;
+        panY = 0;
+        updateZoomTransform();
+      });
+
+      btnZoomClose.addEventListener('click', closeZoomModal);
+
+      zoomStage.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? 0.15 : -0.15;
+        zoomScale = Math.min(4, Math.max(0.25, +(zoomScale + delta).toFixed(2)));
+        updateZoomTransform();
+      }, { passive: false });
+
+      zoomStage.addEventListener('mousedown', (e) => {
+        if (e.target === zoomStage) {
+          closeZoomModal();
+          return;
+        }
+        isDragging = true;
+        dragStartX = e.clientX - panX;
+        dragStartY = e.clientY - panY;
+        zoomStage.classList.add('dragging');
+      });
+
+      window.addEventListener('mousemove', (e) => {
+        if (!isDragging) {
+          return;
+        }
+        panX = e.clientX - dragStartX;
+        panY = e.clientY - dragStartY;
+        updateZoomTransform();
+      });
+
+      window.addEventListener('mouseup', () => {
+        isDragging = false;
+        zoomStage.classList.remove('dragging');
+      });
+
+      document.querySelectorAll('[data-mermaid-zoom]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const card = btn.closest('.mermaid-card');
+          if (!card) {
+            return;
+          }
+          const visual = card.querySelector('.mermaid-visual');
+          if (!visual) {
+            return;
+          }
+          const title = btn.getAttribute('data-zoom-title') || 'Mermaid Diagram';
+          openZoomModal(title, visual.innerHTML);
+        });
+      });
+
+      document.querySelectorAll('.mermaid-render').forEach((node) => {
+        node.addEventListener('click', () => {
+          const card = node.closest('.mermaid-card');
+          const title = card ? (card.querySelector('.mermaid-label')?.textContent || 'Mermaid Diagram') : 'Mermaid Diagram';
+          openZoomModal(title, node.innerHTML);
+        });
+      });
+
+      document.querySelectorAll('.markdown-body img').forEach((img) => {
+        img.addEventListener('click', () => {
+          const title = img.getAttribute('alt') || 'Image Preview';
+          openZoomModal(title, img.outerHTML, true);
+        });
+      });
+
+      function getActiveContainer() {
+        return currentMode === 'inline' ? viewInline : viewSbs;
+      }
+
+      function clearActiveHighlight() {
+        document.querySelectorAll('.change-active').forEach((el) => {
+          el.classList.remove('change-active');
+        });
+      }
+
+      function jumpToChange(idx) {
+        if (totalChanges === 0) {
+          return;
+        }
+        activeIdx = ((idx % totalChanges) + totalChanges) % totalChanges;
+        clearActiveHighlight();
+        const container = getActiveContainer();
+        const target = container.querySelector('[data-change-idx="' + activeIdx + '"]');
+        if (target) {
+          target.classList.add('change-active');
+          target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+        navCounter.textContent = (activeIdx + 1) + ' / ' + totalChanges;
+      }
+
+      function setMode(mode) {
+        currentMode = mode;
+        const isInline = mode === 'inline';
+        viewInline.classList.toggle('hidden', !isInline);
+        viewSbs.classList.toggle('hidden', isInline);
+        btnInline.classList.toggle('active', isInline);
+        btnSbs.classList.toggle('active', !isInline);
+        vscode.postMessage({ type: 'stateChanged', mode, onlyChanges, tocOpen });
+        if (activeIdx >= 0) {
+          jumpToChange(activeIdx);
+        }
+      }
+
+      btnToc.addEventListener('click', () => {
+        tocOpen = !tocOpen;
+        tocSidebar.classList.toggle('hidden', !tocOpen);
+        btnToc.classList.toggle('active', tocOpen);
+        vscode.postMessage({ type: 'stateChanged', mode: currentMode, onlyChanges, tocOpen });
+      });
+
+      btnOnlyChanges.addEventListener('click', () => {
+        onlyChanges = !onlyChanges;
+        document.body.classList.toggle('only-changes', onlyChanges);
+        btnOnlyChanges.classList.toggle('active', onlyChanges);
+        vscode.postMessage({ type: 'stateChanged', mode: currentMode, onlyChanges, tocOpen });
+      });
+
+      btnRef.addEventListener('click', () => vscode.postMessage({ type: 'selectBaseRef' }));
+      btnInline.addEventListener('click', () => setMode('inline'));
+      btnSbs.addEventListener('click', () => setMode('side-by-side'));
+      btnPrev.addEventListener('click', () => jumpToChange(activeIdx <= 0 ? totalChanges - 1 : activeIdx - 1));
+      btnNext.addEventListener('click', () => jumpToChange(activeIdx + 1));
+      btnRefresh.addEventListener('click', () => vscode.postMessage({ type: 'refresh' }));
+
+      document.querySelectorAll('[data-toc-id]').forEach((link) => {
+        link.addEventListener('click', (e) => {
+          e.preventDefault();
+          const id = link.getAttribute('data-toc-id');
+          if (!id) {
+            return;
+          }
+          const container = getActiveContainer();
+          const target = container.querySelector('#' + CSS.escape(id));
+          if (target) {
+            target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
+        });
+      });
+
+      window.addEventListener('keydown', (e) => {
+        if (!zoomModal.classList.contains('hidden')) {
+          if (e.key === 'Escape') {
+            closeZoomModal();
+          } else if (e.key === '+' || e.key === '=') {
+            zoomScale = Math.min(4, +(zoomScale + 0.25).toFixed(2));
+            updateZoomTransform();
+          } else if (e.key === '-') {
+            zoomScale = Math.max(0.25, +(zoomScale - 0.25).toFixed(2));
+            updateZoomTransform();
+          } else if (e.key === '0') {
+            zoomScale = 1;
+            panX = 0;
+            panY = 0;
+            updateZoomTransform();
+          }
+          return;
+        }
+        if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) {
+          return;
+        }
+        if (e.key === 'n' || e.key === 'j') {
+          jumpToChange(activeIdx + 1);
+        } else if (e.key === 'p' || e.key === 'k') {
+          jumpToChange(activeIdx <= 0 ? totalChanges - 1 : activeIdx - 1);
+        }
+      });
+
+      void renderMermaidDiagrams();
+    })();
+  </script>
+</body>
+</html>`;
+}

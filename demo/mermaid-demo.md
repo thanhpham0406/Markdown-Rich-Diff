@@ -1,7 +1,7 @@
 ---
 id: DEMO-001
 title: AI Review Workflow
-status: draft
+status: review
 ---
 
 # AI Review Workflow
@@ -17,19 +17,35 @@ Mục này giữ nguyên nội dung để kiểm tra tính năng **TOC** (không
 ```mermaid
 flowchart LR
     U[User Request] --> A[AI Edit Markdown]
-    A --> D[Raw Git Diff]
-    D --> C[Commit]
+    A --> R[Rendered Diff Preview]
+    R --> Q{Approved?}
+    Q -- Yes --> C[Commit]
+    Q -- No --> A
+```
+
+### 2.1 Luồng tương tác giữa IDE và Extension
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant AI as AI Agent
+    participant Ext as MD Rendered Diff
+    U->>AI: Yêu cầu sửa file .md
+    AI->>Ext: File thay đổi trên đĩa
+    Ext-->>U: Tự động cập nhật preview diff
 ```
 
 ## 3. Bảng trạng thái
 
 | Thành phần | Trạng thái | Ghi chú |
 | --- | --- | --- |
-| Markdown Render | draft | Hỗ trợ cơ bản |
+| Markdown Render | approved | Hỗ trợ đầy đủ GFM + syntax highlight |
 | Table Diff | done | Diff từng ô |
+| Mermaid Diff | done | So sánh trực quan Old vs New |
 
 ## 4. Checklist
 
 - [x] Cài extension local
-- [ ] Kiểm tra so sánh Mermaid
+- [x] Kiểm tra so sánh Mermaid
 - [ ] Bật chế độ Only changes
+- [ ] Publish lên Marketplace cho team dùng
