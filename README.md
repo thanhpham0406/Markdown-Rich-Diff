@@ -1,20 +1,38 @@
-# Markdown Rich Diff Preview
+<h1 align="center">Markdown Rich Diff Preview</h1>
 
-> **Stop reviewing raw Markdown diffs.** Review rendered documents, tables, frontmatter, and Mermaid diagrams directly inside VS Code.
+<p align="center">
+  <strong>Stop reviewing raw Markdown diffs.</strong><br />
+  Review rendered documents, tables, frontmatter, and Mermaid diagrams directly inside VS Code.
+</p>
 
-[![Version](https://img.shields.io/badge/version-0.4.0-blue.svg)](#)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](#)
-[![Offline](https://img.shields.io/badge/100%25%20offline-zero%20telemetry-brightgreen.svg)](#privacy--performance)
+<p align="center">
+  <a href="https://marketplace.visualstudio.com/items?itemName=thanhpham0406.vscode-md-diff">
+    <img src="https://img.shields.io/visual-studio-marketplace/v/thanhpham0406.vscode-md-diff?style=flat-square&color=38bdf8&label=Marketplace" alt="VS Code Marketplace Version" />
+  </a>
+  <a href="https://marketplace.visualstudio.com/items?itemName=thanhpham0406.vscode-md-diff">
+    <img src="https://img.shields.io/visual-studio-marketplace/i/thanhpham0406.vscode-md-diff?style=flat-square&color=34d399&label=Installs" alt="Installs" />
+  </a>
+  <a href="https://github.com/thanhpham0406/Markdown-Rich-Diff/blob/main/LICENSE">
+    <img src="https://img.shields.io/badge/license-MIT-818cf8?style=flat-square" alt="License: MIT" />
+  </a>
+  <a href="#privacy--performance">
+    <img src="https://img.shields.io/badge/100%25%20offline-zero%20telemetry-22c55e?style=flat-square" alt="100% Offline" />
+  </a>
+</p>
+
+<p align="center">
+  <img src="media/demo-side-by-side.png" alt="Side-by-side rendered Markdown diff" width="92%" />
+</p>
+
+---
 
 Reviewing Markdown changes in raw Git diff is noisy—especially when reviewing AI-generated specs, RFCs, design docs, and Mermaid diagrams. **Markdown Rich Diff Preview** renders your Markdown changes cleanly in a native Webview that matches your VS Code theme.
 
-### Side-by-Side View (Frontmatter, Mermaid, Tables)
+### Inline View — Mermaid Compare, Code Diff & Task Lists
 
-![Side-by-side rendered Markdown diff](media/demo-side-by-side.jpg)
-
-### Inline View (Mermaid Compare, Code Diff, Task Lists)
-
-![Inline rendered Markdown diff](media/demo-inline.jpg)
+<p align="center">
+  <img src="media/demo-inline.png" alt="Inline rendered Markdown diff" width="92%" />
+</p>
 
 ---
 
