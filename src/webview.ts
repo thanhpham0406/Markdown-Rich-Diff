@@ -2,6 +2,7 @@ import * as crypto from 'crypto';
 import { RenderedDiffResult } from './markdownDiff';
 
 export type ViewMode = 'inline' | 'side-by-side';
+export type PreviewTheme = 'auto' | 'github' | 'paper';
 
 export interface WebviewRenderOptions {
   fileName: string;
@@ -11,10 +12,12 @@ export interface WebviewRenderOptions {
   isGitRepo: boolean;
   warning?: string;
   mode: ViewMode;
+  previewTheme: PreviewTheme;
   onlyChanges: boolean;
   tocOpen: boolean;
   cspSource: string;
   mermaidScriptUri?: string;
+  katexCssUri?: string;
   diff: RenderedDiffResult;
 }
 
@@ -99,10 +102,12 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
     isGitRepo,
     warning,
     mode,
+    previewTheme,
     onlyChanges,
     tocOpen,
     cspSource,
     mermaidScriptUri,
+    katexCssUri,
     diff,
   } = options;
 
@@ -132,14 +137,19 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
     diff.hasMermaid && mermaidScriptUri
       ? `<script nonce="${nonce}" src="${mermaidScriptUri}"></script>`
       : '';
+  const katexLinkTag =
+    diff.hasMath && katexCssUri
+      ? `<link rel="stylesheet" href="${katexCssUri}" />`
+      : '';
 
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${cspSource} https: data:; style-src 'unsafe-inline'; script-src 'nonce-${nonce}' ${cspSource};" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${cspSource} https: data:; style-src 'unsafe-inline' ${cspSource}; font-src ${cspSource}; script-src 'nonce-${nonce}' ${cspSource};" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Diff: ${escapeHtml(fileName)}</title>
+  ${katexLinkTag}
   <style>
     :root {
       --ins-bg: rgba(46, 160, 67, 0.24);
@@ -471,47 +481,64 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
     }
 
     /* Markdown typography */
+    .markdown-body {
+      font-size: 15px;
+      line-height: 1.72;
+    }
+
     .markdown-body h1,
     .markdown-body h2,
     .markdown-body h3,
     .markdown-body h4 {
-      margin-top: 1.4em;
-      margin-bottom: 0.5em;
+      margin-top: 1.55em;
+      margin-bottom: 0.55em;
       line-height: 1.3;
-      letter-spacing: -0.015em;
+      letter-spacing: -0.018em;
+      font-weight: 650;
       scroll-margin-top: 84px;
     }
 
     .markdown-body h1 {
-      font-size: 1.7em;
-      padding-bottom: 0.3em;
+      font-size: 1.85em;
+      padding-bottom: 0.32em;
       border-bottom: 1px solid var(--border-subtle);
     }
 
     .markdown-body h2 {
-      font-size: 1.32em;
+      font-size: 1.4em;
+      padding-bottom: 0.22em;
+      border-bottom: 1px solid var(--border-subtle);
     }
 
     .markdown-body h3 {
-      font-size: 1.1em;
+      font-size: 1.15em;
     }
 
     .markdown-body p {
-      margin: 0.65em 0;
+      margin: 0.78em 0;
+    }
+
+    .markdown-body a {
+      color: var(--vscode-textLink-foreground, #38bdf8);
+      text-decoration: none;
+    }
+
+    .markdown-body a:hover {
+      text-decoration: underline;
     }
 
     .markdown-body ul,
     .markdown-body ol {
       padding-left: 1.6em;
-      margin: 0.6em 0;
+      margin: 0.65em 0;
     }
 
     .markdown-body li {
-      margin: 0.28em 0;
+      margin: 0.32em 0;
     }
 
     .task-checkbox {
-      margin-right: 5px;
+      margin-right: 6px;
       vertical-align: middle;
       accent-color: var(--ins-border);
     }
@@ -521,31 +548,63 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
       height: auto;
       border-radius: 6px;
       cursor: zoom-in;
-      border: 1px solid var(--border-subtle);
+    }
+
+    .markdown-body a img {
+      border-radius: 3px;
+      vertical-align: middle;
+      cursor: pointer;
     }
 
     .markdown-body blockquote {
-      margin: 0.8em 0;
-      padding: 4px 14px;
-      border-left: 3px solid var(--border-strong);
+      margin: 0.9em 0;
+      padding: 6px 16px;
+      border-left: 3.5px solid var(--border-strong);
       opacity: 0.88;
+    }
+
+    .markdown-body kbd {
+      display: inline-block;
+      padding: 2px 6px;
+      font-size: 0.82em;
+      font-family: var(--vscode-editor-font-family, monospace);
+      line-height: 1.2;
+      border: 1px solid var(--border-strong);
+      border-bottom-width: 2px;
+      border-radius: 5px;
+      background: var(--surface-2);
     }
 
     .markdown-body code {
       font-family: var(--vscode-editor-font-family, monospace);
-      font-size: 0.88em;
+      font-size: 0.87em;
       background: var(--code-bg);
-      padding: 1.5px 5px;
+      padding: 2px 5.5px;
       border-radius: 4px;
     }
 
     .markdown-body pre {
+      position: relative;
       background: var(--code-bg);
-      padding: 12px 14px;
-      border-radius: 7px;
+      padding: 14px 16px;
+      border-radius: 8px;
       overflow-x: auto;
-      line-height: 1.55;
+      line-height: 1.58;
       border: 1px solid var(--border-subtle);
+    }
+
+    .markdown-body pre[data-lang]::before {
+      content: attr(data-lang);
+      position: absolute;
+      top: 6px;
+      right: 10px;
+      font-family: var(--vscode-font-family, sans-serif);
+      font-size: 10.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      opacity: 0.45;
+      pointer-events: none;
     }
 
     .markdown-body pre code {
@@ -556,28 +615,183 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
     .markdown-body table {
       border-collapse: collapse;
       width: 100%;
-      margin: 0.9em 0;
-      font-size: 0.94em;
+      margin: 1.1em 0;
+      font-size: 0.93em;
     }
 
     .markdown-body th,
     .markdown-body td {
-      border: 1px solid var(--border-subtle);
-      padding: 7px 11px;
+      border: none;
+      border-bottom: 1px solid var(--border-subtle);
+      padding: 8px 12px;
       text-align: left;
       vertical-align: top;
     }
 
     .markdown-body th {
-      background: var(--surface-2);
+      background: var(--surface-1);
+      border-bottom: 2px solid var(--border-strong);
       font-weight: 600;
-      font-size: 0.9em;
+      font-size: 0.88em;
+      letter-spacing: 0.01em;
+    }
+
+    .markdown-body tbody tr:hover {
+      background: var(--surface-1);
     }
 
     .markdown-body hr {
       border: none;
       border-top: 1px solid var(--border-subtle);
-      margin: 1.6em 0;
+      margin: 1.8em 0;
+    }
+
+    /* GitHub Alerts */
+    .md-alert {
+      margin: 1em 0;
+      padding: 11px 15px;
+      border-left: 3.5px solid var(--border-strong);
+      border-radius: 0 7px 7px 0;
+      background: var(--surface-1);
+    }
+
+    .md-alert-title {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-weight: 650;
+      font-size: 0.92em;
+      margin-bottom: 4px;
+    }
+
+    .md-alert-icon {
+      display: inline-flex;
+      align-items: center;
+    }
+
+    .md-alert-body > :first-child { margin-top: 0; }
+    .md-alert-body > :last-child { margin-bottom: 0; }
+
+    .md-alert-note { border-left-color: #38bdf8; background: rgba(56, 189, 248, 0.07); }
+    .md-alert-note .md-alert-title { color: #38bdf8; }
+    .md-alert-tip { border-left-color: #3fb950; background: rgba(63, 185, 80, 0.07); }
+    .md-alert-tip .md-alert-title { color: #3fb950; }
+    .md-alert-important { border-left-color: #a371f7; background: rgba(163, 113, 247, 0.08); }
+    .md-alert-important .md-alert-title { color: #a371f7; }
+    .md-alert-warning { border-left-color: #d29922; background: rgba(210, 153, 34, 0.08); }
+    .md-alert-warning .md-alert-title { color: #e3b341; }
+    .md-alert-caution { border-left-color: #f85149; background: rgba(248, 81, 73, 0.08); }
+    .md-alert-caution .md-alert-title { color: #f85149; }
+
+    body.vscode-light .md-alert-note .md-alert-title,
+    body[data-preview-theme="paper"] .md-alert-note .md-alert-title { color: #0969da; }
+    body.vscode-light .md-alert-tip .md-alert-title,
+    body[data-preview-theme="paper"] .md-alert-tip .md-alert-title { color: #1a7f37; }
+    body.vscode-light .md-alert-important .md-alert-title,
+    body[data-preview-theme="paper"] .md-alert-important .md-alert-title { color: #8250df; }
+    body.vscode-light .md-alert-warning .md-alert-title,
+    body[data-preview-theme="paper"] .md-alert-warning .md-alert-title { color: #9a6700; }
+    body.vscode-light .md-alert-caution .md-alert-title,
+    body[data-preview-theme="paper"] .md-alert-caution .md-alert-title { color: #cf222e; }
+
+    /* KaTeX Math */
+    .md-math-block {
+      margin: 1.1em 0;
+      padding: 8px 0;
+      overflow-x: auto;
+      text-align: center;
+    }
+
+    .md-math-inline {
+      font-size: 1.02em;
+    }
+
+    /* Preview Theme: GitHub */
+    body[data-preview-theme="github"] .content {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+    }
+
+    body[data-preview-theme="github"] .markdown-body th,
+    body[data-preview-theme="github"] .markdown-body td {
+      border: 1px solid var(--border-subtle);
+    }
+
+    body[data-preview-theme="github"] .markdown-body tbody tr:nth-child(2n) {
+      background: var(--surface-1);
+    }
+
+    /* Preview Theme: Paper (Editorial / Newsprint) */
+    body[data-preview-theme="paper"] .content {
+      background: #f8f6f1;
+      color: #1f2328;
+      --border-subtle: rgba(31, 35, 40, 0.12);
+      --border-strong: rgba(31, 35, 40, 0.24);
+      --surface-1: rgba(31, 35, 40, 0.035);
+      --surface-2: rgba(31, 35, 40, 0.065);
+      --surface-hover: rgba(31, 35, 40, 0.1);
+      --code-bg: rgba(31, 35, 40, 0.055);
+      --ins-bg: rgba(46, 160, 67, 0.22);
+      --ins-line-bg: rgba(46, 160, 67, 0.1);
+      --del-bg: rgba(248, 81, 73, 0.2);
+      --del-line-bg: rgba(248, 81, 73, 0.09);
+    }
+
+    body[data-preview-theme="paper"] .markdown-body {
+      font-family: Georgia, "Iowan Old Style", "Palatino Linotype", Cambria, "Times New Roman", serif;
+      font-size: 15.5px;
+      line-height: 1.8;
+    }
+
+    body[data-preview-theme="paper"] .markdown-body h1,
+    body[data-preview-theme="paper"] .markdown-body h2,
+    body[data-preview-theme="paper"] .markdown-body h3,
+    body[data-preview-theme="paper"] .markdown-body h4 {
+      font-family: Georgia, "Iowan Old Style", "Palatino Linotype", Cambria, "Times New Roman", serif;
+      font-weight: 600;
+      color: #111315;
+    }
+
+    body[data-preview-theme="paper"] .markdown-body a {
+      color: #0969da;
+    }
+
+    body[data-preview-theme="paper"] .sbs-header {
+      background: #f2efe8;
+      color: #1f2328;
+    }
+
+    body[data-preview-theme="paper"] .hljs-keyword,
+    body[data-preview-theme="paper"] .hljs-selector-tag { color: #a626a4; }
+    body[data-preview-theme="paper"] .hljs-string,
+    body[data-preview-theme="paper"] .hljs-attr { color: #50a14f; }
+    body[data-preview-theme="paper"] .hljs-number,
+    body[data-preview-theme="paper"] .hljs-literal,
+    body[data-preview-theme="paper"] .hljs-type { color: #986801; }
+    body[data-preview-theme="paper"] .hljs-variable,
+    body[data-preview-theme="paper"] .hljs-name { color: #e45649; }
+    body[data-preview-theme="paper"] .hljs-built_in,
+    body[data-preview-theme="paper"] .hljs-title { color: #4078f2; }
+
+    /* Toolbar theme select */
+    .theme-select {
+      appearance: none;
+      -webkit-appearance: none;
+      background: var(--surface-2);
+      color: inherit;
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      font-size: 12px;
+      font-family: inherit;
+      padding: 4px 22px 4px 8px;
+      cursor: pointer;
+      height: 26px;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 6px center;
+    }
+
+    .theme-select:hover {
+      background-color: var(--surface-hover);
     }
 
     /* Highlight.js tokens */
@@ -1097,7 +1311,7 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
     }
   </style>
 </head>
-<body class="${onlyChanges ? 'only-changes' : ''}">
+<body class="${onlyChanges ? 'only-changes' : ''}" data-preview-theme="${previewTheme}">
   <div class="toolbar">
     <div class="toolbar-left">
       <button id="btn-toc" class="${tocOpen ? 'active' : ''}" title="Toggle Table of Contents">${ICONS.toc}<span>TOC</span></button>
@@ -1107,6 +1321,11 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
       <span class="${badgeClass}">${escapeHtml(badgeText)}</span>
     </div>
     <div class="toolbar-right">
+      <select id="select-theme" class="theme-select" title="Preview reading theme" aria-label="Preview reading theme">
+        <option value="auto"${previewTheme === 'auto' ? ' selected' : ''}>Theme: VS Code</option>
+        <option value="github"${previewTheme === 'github' ? ' selected' : ''}>Theme: GitHub</option>
+        <option value="paper"${previewTheme === 'paper' ? ' selected' : ''}>Theme: Paper</option>
+      </select>
       <button id="btn-only-changes" class="${onlyChanges ? 'active' : ''}" title="Hide unchanged blocks">${ICONS.filter}<span>Only changes</span></button>
       <div class="segmented" role="group" aria-label="Diff view mode">
         <button id="btn-inline" class="${mode === 'inline' ? 'active' : ''}">${ICONS.inline}<span>Inline</span></button>
@@ -1159,6 +1378,7 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
       const vscode = acquireVsCodeApi();
       const totalChanges = ${diff.stats.changes};
       let currentMode = ${JSON.stringify(mode)};
+      let previewTheme = ${JSON.stringify(previewTheme)};
       let onlyChanges = ${JSON.stringify(onlyChanges)};
       let tocOpen = ${JSON.stringify(tocOpen)};
       let activeIdx = -1;
@@ -1166,6 +1386,7 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
       const btnToc = document.getElementById('btn-toc');
       const tocSidebar = document.getElementById('toc-sidebar');
       const btnRef = document.getElementById('btn-ref');
+      const selectTheme = document.getElementById('select-theme');
       const btnOnlyChanges = document.getElementById('btn-only-changes');
       const btnInline = document.getElementById('btn-inline');
       const btnSbs = document.getElementById('btn-sbs');
@@ -1189,8 +1410,9 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
         if (typeof mermaid === 'undefined') {
           return;
         }
-        const isDark = document.body.classList.contains('vscode-dark') ||
-          document.body.classList.contains('vscode-high-contrast');
+        const isPaper = previewTheme === 'paper';
+        const isDark = !isPaper && (document.body.classList.contains('vscode-dark') ||
+          document.body.classList.contains('vscode-high-contrast'));
 
         mermaid.initialize({
           startOnLoad: false,
@@ -1437,6 +1659,10 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
         navCounter.textContent = (activeIdx + 1) + ' / ' + totalChanges;
       }
 
+      function postState() {
+        vscode.postMessage({ type: 'stateChanged', mode: currentMode, previewTheme, onlyChanges, tocOpen });
+      }
+
       function setMode(mode) {
         currentMode = mode;
         const isInline = mode === 'inline';
@@ -1444,24 +1670,33 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
         viewSbs.classList.toggle('hidden', isInline);
         btnInline.classList.toggle('active', isInline);
         btnSbs.classList.toggle('active', !isInline);
-        vscode.postMessage({ type: 'stateChanged', mode, onlyChanges, tocOpen });
+        postState();
         if (activeIdx >= 0) {
           jumpToChange(activeIdx);
         }
+      }
+
+      if (selectTheme) {
+        selectTheme.addEventListener('change', () => {
+          previewTheme = selectTheme.value;
+          document.body.setAttribute('data-preview-theme', previewTheme);
+          postState();
+          void renderMermaidDiagrams();
+        });
       }
 
       btnToc.addEventListener('click', () => {
         tocOpen = !tocOpen;
         tocSidebar.classList.toggle('hidden', !tocOpen);
         btnToc.classList.toggle('active', tocOpen);
-        vscode.postMessage({ type: 'stateChanged', mode: currentMode, onlyChanges, tocOpen });
+        postState();
       });
 
       btnOnlyChanges.addEventListener('click', () => {
         onlyChanges = !onlyChanges;
         document.body.classList.toggle('only-changes', onlyChanges);
         btnOnlyChanges.classList.toggle('active', onlyChanges);
-        vscode.postMessage({ type: 'stateChanged', mode: currentMode, onlyChanges, tocOpen });
+        postState();
       });
 
       btnRef.addEventListener('click', () => vscode.postMessage({ type: 'selectBaseRef' }));

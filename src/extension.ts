@@ -1,14 +1,15 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { BaseRef, getBaseContent, getRepoRoot, listGitRefOptions } from './git';
+import { BaseRef, getBaseBinaryFile, getBaseContent, getRepoRoot, listGitRefOptions } from './git';
 import { MermaidViewMode, renderMarkdownDiff } from './markdownDiff';
-import { buildWebviewHtml, ViewMode } from './webview';
+import { buildWebviewHtml, PreviewTheme, ViewMode } from './webview';
 
 function getConfig() {
   const cfg = vscode.workspace.getConfiguration('mdRenderedDiff');
   const viewMode = cfg.get<string>('defaultViewMode', 'inline');
   const mermaidView = cfg.get<string>('defaultMermaidView', 'both');
+  const previewTheme = cfg.get<string>('previewTheme', 'auto');
   return {
     defaultViewMode: (viewMode === 'side-by-side' ? 'side-by-side' : 'inline') as ViewMode,
     defaultShowToc: cfg.get<boolean>('defaultShowToc', false),
@@ -16,6 +17,9 @@ function getConfig() {
     defaultMermaidView: (
       mermaidView === 'diagram' || mermaidView === 'code' ? mermaidView : 'both'
     ) as MermaidViewMode,
+    previewTheme: (
+      previewTheme === 'github' || previewTheme === 'paper' ? previewTheme : 'auto'
+    ) as PreviewTheme,
     autoRefresh: cfg.get<boolean>('autoRefresh', true),
   };
 }
@@ -24,6 +28,7 @@ interface PanelSession {
   uri: vscode.Uri;
   panel: vscode.WebviewPanel;
   mode: ViewMode;
+  previewTheme: PreviewTheme;
   onlyChanges: boolean;
   tocOpen: boolean;
   baseRef: BaseRef;
@@ -57,22 +62,109 @@ async function readCurrentContent(uri: vscode.Uri): Promise<string> {
   return fs.readFile(uri.fsPath, 'utf8');
 }
 
+function isLocalImageSrc(src: string): boolean {
+  return Boolean(
+    src &&
+      !src.startsWith('http://') &&
+      !src.startsWith('https://') &&
+      !src.startsWith('data:') &&
+      !src.startsWith('#')
+  );
+}
+
+function guessImageMime(filePath: string): string {
+  const ext = path.extname(filePath).toLowerCase();
+  switch (ext) {
+    case '.png':
+      return 'image/png';
+    case '.jpg':
+    case '.jpeg':
+      return 'image/jpeg';
+    case '.gif':
+      return 'image/gif';
+    case '.webp':
+      return 'image/webp';
+    case '.svg':
+      return 'image/svg+xml';
+    case '.avif':
+      return 'image/avif';
+    case '.ico':
+      return 'image/x-icon';
+    case '.bmp':
+      return 'image/bmp';
+    default:
+      return 'application/octet-stream';
+  }
+}
+
+function extractLocalImageSources(markdown: string): string[] {
+  const found = new Set<string>();
+  // Markdown images: ![alt](src "optional title")
+  const mdImgRegex = /!\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+["'][^"']*["'])?\s*\)/g;
+  let m: RegExpExecArray | null;
+  while ((m = mdImgRegex.exec(markdown)) !== null) {
+    if (isLocalImageSrc(m[1])) {
+      found.add(m[1]);
+    }
+  }
+  // HTML images: <img ... src="..."> or <source ... src="...">
+  const htmlImgRegex = /<(?:img|source)\b[^>]*?\bsrc\s*=\s*(["'])([^"']+)\1/gi;
+  while ((m = htmlImgRegex.exec(markdown)) !== null) {
+    if (isLocalImageSrc(m[2])) {
+      found.add(m[2]);
+    }
+  }
+  return Array.from(found);
+}
+
 function createImageResolver(filePath: string, webview: vscode.Webview): (src: string) => string {
   const fileDir = path.dirname(filePath);
   return (src: string) => {
-    if (
-      !src ||
-      src.startsWith('http://') ||
-      src.startsWith('https://') ||
-      src.startsWith('data:') ||
-      src.startsWith('#')
-    ) {
+    if (!isLocalImageSrc(src)) {
       return src;
     }
     const cleanSrc = src.split('?')[0].split('#')[0];
     const resolved = path.isAbsolute(cleanSrc) ? cleanSrc : path.resolve(fileDir, cleanSrc);
     return webview.asWebviewUri(vscode.Uri.file(resolved)).toString();
   };
+}
+
+async function createOldImageResolver(
+  filePath: string,
+  repoRoot: string | undefined,
+  baseRef: BaseRef,
+  baseMarkdown: string,
+  fallbackResolver: (src: string) => string
+): Promise<(src: string) => string> {
+  if (!repoRoot || !baseMarkdown) {
+    return fallbackResolver;
+  }
+
+  const localSources = extractLocalImageSources(baseMarkdown);
+  if (localSources.length === 0) {
+    return fallbackResolver;
+  }
+
+  const fileDir = path.dirname(filePath);
+  const resolvedMap = new Map<string, string>();
+
+  await Promise.all(
+    localSources.map(async (src) => {
+      const cleanSrc = src.split('?')[0].split('#')[0];
+      const absPath = path.isAbsolute(cleanSrc) ? cleanSrc : path.resolve(fileDir, cleanSrc);
+      const rel = path.relative(repoRoot, absPath).split(path.sep).join('/');
+      if (!rel || rel.startsWith('..')) {
+        return;
+      }
+      const buf = await getBaseBinaryFile(repoRoot, rel, baseRef);
+      if (buf && buf.length > 0) {
+        const mime = guessImageMime(cleanSrc);
+        resolvedMap.set(src, `data:${mime};base64,${buf.toString('base64')}`);
+      }
+    })
+  );
+
+  return (src: string) => resolvedMap.get(src) ?? fallbackResolver(src);
 }
 
 async function updatePanel(session: PanelSession): Promise<void> {
@@ -86,14 +178,25 @@ async function updatePanel(session: PanelSession): Promise<void> {
     ]);
 
     const cfg = getConfig();
+    const newImageResolver = createImageResolver(filePath, session.panel.webview);
+    const oldImageResolver = await createOldImageResolver(
+      filePath,
+      baseResult.repoRoot,
+      session.baseRef,
+      baseResult.content,
+      newImageResolver
+    );
     const diff = renderMarkdownDiff(baseResult.content, currentContent, {
-      resolveImageSrc: createImageResolver(filePath, session.panel.webview),
+      resolveImageSrc: newImageResolver,
+      resolveOldImageSrc: oldImageResolver,
       baseRefLabel: baseResult.refLabel,
       defaultMermaidView: cfg.defaultMermaidView,
     });
 
     const mermaidDiskUri = vscode.Uri.joinPath(extensionUri, 'dist', 'media', 'mermaid.min.js');
     const mermaidScriptUri = session.panel.webview.asWebviewUri(mermaidDiskUri).toString();
+    const katexDiskUri = vscode.Uri.joinPath(extensionUri, 'dist', 'media', 'katex', 'katex.min.css');
+    const katexCssUri = session.panel.webview.asWebviewUri(katexDiskUri).toString();
 
     session.panel.webview.html = buildWebviewHtml({
       fileName,
@@ -103,10 +206,12 @@ async function updatePanel(session: PanelSession): Promise<void> {
       isGitRepo: baseResult.isGitRepo,
       warning: baseResult.error,
       mode: session.mode,
+      previewTheme: session.previewTheme,
       onlyChanges: session.onlyChanges,
       tocOpen: session.tocOpen,
       cspSource: session.panel.webview.cspSource,
       mermaidScriptUri,
+      katexCssUri,
       diff,
     });
   } catch (err) {
@@ -187,6 +292,7 @@ async function openRenderedDiff(arg?: unknown): Promise<void> {
     uri,
     panel,
     mode: cfg.defaultViewMode,
+    previewTheme: cfg.previewTheme,
     onlyChanges: cfg.defaultOnlyChanges,
     tocOpen: cfg.defaultShowToc,
     baseRef: { kind: 'head' },
@@ -197,10 +303,23 @@ async function openRenderedDiff(arg?: unknown): Promise<void> {
 
   session.disposables.push(
     panel.webview.onDidReceiveMessage(
-      (msg: { type?: string; mode?: ViewMode; onlyChanges?: boolean; tocOpen?: boolean }) => {
+      (msg: {
+        type?: string;
+        mode?: ViewMode;
+        previewTheme?: PreviewTheme;
+        onlyChanges?: boolean;
+        tocOpen?: boolean;
+      }) => {
         if (msg.type === 'stateChanged') {
           if (msg.mode === 'inline' || msg.mode === 'side-by-side') {
             session.mode = msg.mode;
+          }
+          if (
+            msg.previewTheme === 'auto' ||
+            msg.previewTheme === 'github' ||
+            msg.previewTheme === 'paper'
+          ) {
+            session.previewTheme = msg.previewTheme;
           }
           if (typeof msg.onlyChanges === 'boolean') {
             session.onlyChanges = msg.onlyChanges;

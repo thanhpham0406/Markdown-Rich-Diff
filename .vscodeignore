@@ -7,4 +7,5 @@ node_modules/**
 tsconfig.json
 .gitignore
 dist/test.cjs
+dist/*.map
 *.vsix

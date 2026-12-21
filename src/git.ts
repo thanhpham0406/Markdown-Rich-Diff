@@ -99,6 +99,30 @@ export async function getBaseContent(
   }
 }
 
+export async function getBaseBinaryFile(
+  repoRoot: string,
+  repoRelPath: string,
+  baseRef: BaseRef = { kind: 'head' }
+): Promise<Buffer | null> {
+  const gitSpec =
+    baseRef.kind === 'head'
+      ? `HEAD:${repoRelPath}`
+      : baseRef.kind === 'staged'
+        ? `:${repoRelPath}`
+        : `${baseRef.ref}:${repoRelPath}`;
+
+  try {
+    const { stdout } = await execFileAsync('git', ['show', gitSpec], {
+      cwd: repoRoot,
+      encoding: 'buffer',
+      maxBuffer: 25 * 1024 * 1024,
+    });
+    return Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout);
+  } catch {
+    return null;
+  }
+}
+
 export async function listGitRefOptions(filePath: string): Promise<GitRefOption[]> {
   const options: GitRefOption[] = [
     {

@@ -186,3 +186,71 @@ test('splitTopLevelBlocks preserves nested lists as a single block', () => {
   assert.equal(blocks[0].tag, 'ul');
   assert.equal(blocks[1].tag, 'p');
 });
+
+test('raw HTML blocks and HTML img src attributes are rendered and rewritten', () => {
+  const md = [
+    '<h1 align="center">Hero Title</h1>',
+    '',
+    '<p align="center">',
+    '  <img src="media/demo-side-by-side.png" alt="Demo" width="90%" />',
+    '</p>',
+  ].join('\n');
+
+  const res = renderMarkdownDiff(md, md, {
+    resolveImageSrc: (src) => `vscode-webview://mock/${src}`,
+  });
+
+  assert.match(res.inlineHtml, /<h1[^>]*align="center"[^>]*>Hero Title<\/h1>/);
+  assert.match(res.inlineHtml, /<p align="center">/);
+  assert.match(res.inlineHtml, /src="vscode-webview:\/\/mock\/media\/demo-side-by-side\.png"/);
+});
+
+test('raw HTML sanitization strips scripts, event handlers, and javascript URLs', () => {
+  const md = '<p onclick="alert(1)">Hello</p><script>evil()</script><a href="javascript:alert(1)">Link</a>';
+  const res = renderMarkdownDiff(md, md);
+
+  assert.doesNotMatch(res.inlineHtml, /<script/i);
+  assert.doesNotMatch(res.inlineHtml, /onclick=/i);
+  assert.doesNotMatch(res.inlineHtml, /javascript:/i);
+  assert.match(res.inlineHtml, /<p>Hello<\/p>/);
+});
+
+test('HTML comments do not break splitTopLevelBlocks', () => {
+  const html = '<!-- comment --><p>First</p><!-- another --><p>Second</p>';
+  const blocks = splitTopLevelBlocks(html);
+  assert.equal(blocks.length, 2);
+  assert.equal(blocks[0].text, 'First');
+  assert.equal(blocks[1].text, 'Second');
+});
+
+test('GitHub alerts render structured callout cards', () => {
+  const md = '> [!NOTE]\n> Helpful context here.\n\n> [!WARNING]\n> Watch out!\n';
+  const res = renderMarkdownDiff(md, md);
+
+  assert.match(res.inlineHtml, /md-alert md-alert-note/);
+  assert.match(res.inlineHtml, /md-alert md-alert-warning/);
+  assert.match(res.inlineHtml, /Helpful context here\./);
+});
+
+test('KaTeX renders inline and display LaTeX math offline without breaking prices', () => {
+  const md = 'Inline math $x + 12$ and price $100 USD.\n\n$$\n\\int_{-\\infty}^{\\infty} e^{-x^2} = \\sqrt{\\pi}\n$$\n';
+  const res = renderMarkdownDiff(md, md);
+
+  assert.equal(res.hasMath, true);
+  assert.match(res.inlineHtml, /md-math-inline/);
+  assert.match(res.inlineHtml, /md-math-block/);
+  assert.match(res.inlineHtml, /class="katex"/);
+  assert.match(res.inlineHtml, /price \$100 USD/);
+});
+
+test('resolveOldImageSrc resolves base-ref images independently from working-tree images', () => {
+  const oldMd = '![Old](media/demo.jpg)';
+  const newMd = '![New](media/demo.png)';
+  const res = renderMarkdownDiff(oldMd, newMd, {
+    resolveOldImageSrc: (src) => `data:image/jpeg;base64,OLD_${src}`,
+    resolveImageSrc: (src) => `vscode-webview://new/${src}`,
+  });
+
+  assert.match(res.sideBySideRows[0].leftHtml, /data:image\/jpeg;base64,OLD_media\/demo\.jpg/);
+  assert.match(res.sideBySideRows[0].rightHtml, /vscode-webview:\/\/new\/media\/demo\.png/);
+});

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0
+
+- Added **Preview Themes** switcher on the toolbar (and `mdRenderedDiff.previewTheme` setting): **VS Code** (`auto`), **GitHub** (`github`), and **Paper** (`paper` warm-paper editorial Serif theme).
+- Added 100% offline **KaTeX LaTeX math** rendering for inline (`$...$`) and display (`$$...$$`) equations.
+- Added **GitHub Alerts** callout rendering (`> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`, `> [!WARNING]`, `> [!CAUTION]`), code block language labels, and refined horizontal-rule table styling.
+- Fixed raw HTML rendering (with XSS sanitization) and HTML `<img src="...">` path rewriting.
+- Fixed base-ref image diffing: deleted or modified images on the **Old** side are now loaded directly from Git (`git show`) instead of the current working tree.
+- Refreshed Marketplace icon, README layout, and framed demo screenshots.
+
 ## 0.4.0
 
 - Added 5 extension settings (`defaultViewMode`, `defaultShowToc`, `defaultOnlyChanges`, `defaultMermaidView`, `autoRefresh`) for the VS Code **Features** tab.
