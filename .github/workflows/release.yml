@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: write
+  id-token: write
 
 jobs:
   publish:
@@ -59,11 +60,11 @@ jobs:
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
         run: |
-          if [[ -z "${VSCE_PAT}" ]]; then
-            echo "::error::Secret VSCE_PAT is not configured in GitHub repository secrets."
-            exit 1
+          if [[ -n "${VSCE_PAT}" ]]; then
+            npx --yes @vscode/vsce@latest publish --packagePath "${{ steps.meta.outputs.vsix }}"
+          else
+            npx --yes @vscode/vsce@latest publish --oidc --packagePath "${{ steps.meta.outputs.vsix }}"
           fi
-          npx vsce publish --packagePath "${{ steps.meta.outputs.vsix }}"
 
       - name: Publish to Open VSX Registry
         env:
