@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1
+
+- Added **3 editing modes** inside the inline block editor: **Split** (Markdown + real-time Live Preview using the extension's full Markdown, KaTeX, GitHub Alerts, and Mermaid renderer), **Visual** (WYSIWYG formatted editing), and **Markdown** (code-only).
+- Fixed newly imported images not rendering when selected from folders outside the workspace (`localResourceRoots` is now updated dynamically) or when filenames contain spaces (`%20` encoding & `decodeURIComponent`).
+
 ## 0.6.0
 
 - Added **Direct Inline Block Editing** in the Working Tree pane (hover any block and click **Edit**, double-click a block, or toggle **Edit** mode on the toolbar) supporting Markdown, raw HTML, tables, Mermaid diagrams, KaTeX math, frontmatter, and adding new blocks at the end of the document.

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { renderMarkdownDiff, splitFrontmatter, splitTopLevelBlocks } from '../src/markdownDiff';
+import { renderMarkdownDiff, renderMarkdownFragment, splitFrontmatter, splitTopLevelBlocks } from '../src/markdownDiff';
 import { buildWebviewHtml } from '../src/webview';
 
 test('splitFrontmatter extracts YAML frontmatter cleanly', () => {
@@ -301,4 +301,17 @@ test('buildWebviewHtml emits syntactically valid inline JavaScript', () => {
   assert.ok(scriptMatch, 'Expected inline script block');
   // Throws SyntaxError if any escaping bug exists inside the inline webview script
   assert.doesNotThrow(() => new Function(scriptMatch[1]));
+});
+
+test('renderMarkdownFragment renders live preview for Markdown, Alerts, KaTeX, and images', () => {
+  const md = '## Live Title\n\n> [!TIP]\n> Formula $x + 1$ and ![img](media/a.png)\n';
+  const res = renderMarkdownFragment(md, {
+    resolveImageSrc: (src) => `vscode-webview://live/${src}`,
+  });
+  assert.equal(res.hasMath, true);
+  assert.equal(res.hasMermaid, false);
+  assert.match(res.html, /<h2>Live Title<\/h2>/);
+  assert.match(res.html, /md-alert md-alert-tip/);
+  assert.match(res.html, /class="katex"/);
+  assert.match(res.html, /src="vscode-webview:\/\/live\/media\/a\.png"/);
 });

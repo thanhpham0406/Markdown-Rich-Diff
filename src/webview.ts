@@ -164,10 +164,7 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
     diff.hasMermaid && mermaidScriptUri
       ? `<script nonce="${nonce}" src="${mermaidScriptUri}"></script>`
       : '';
-  const katexLinkTag =
-    diff.hasMath && katexCssUri
-      ? `<link rel="stylesheet" href="${katexCssUri}" />`
-      : '';
+  const katexLinkTag = katexCssUri ? `<link rel="stylesheet" href="${katexCssUri}" />` : '';
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -893,11 +890,123 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 4px;
+      justify-content: space-between;
+      gap: 6px;
       padding: 6px 8px;
       background: var(--surface-1);
       border-bottom: 1px solid var(--border-subtle);
       border-radius: 8px 8px 0 0;
+    }
+
+    .editor-toolbar-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .editor-mode-tabs {
+      display: inline-flex;
+      align-items: center;
+      background: var(--surface-2);
+      border-radius: 6px;
+      padding: 2px;
+      gap: 2px;
+      flex-shrink: 0;
+    }
+
+    .editor-mode-btn {
+      appearance: none;
+      border: none !important;
+      background: transparent;
+      color: inherit;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 4px;
+      cursor: pointer;
+      opacity: 0.72;
+    }
+
+    .editor-mode-btn:hover {
+      opacity: 1;
+    }
+
+    .editor-mode-btn.active {
+      background: var(--vscode-editor-background);
+      opacity: 1;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+    }
+
+    .editor-body {
+      display: grid;
+      grid-template-columns: 1fr;
+      min-height: 110px;
+    }
+
+    .editor-body.mode-split {
+      grid-template-columns: 1fr 1fr;
+    }
+
+    .editor-source-pane {
+      position: relative;
+      min-width: 0;
+    }
+
+    .editor-body.mode-split .editor-source-pane {
+      border-right: 1px solid var(--border-subtle);
+    }
+
+    .editor-preview-pane {
+      min-width: 0;
+      padding: 11px 14px;
+      overflow-x: auto;
+      background: var(--surface-1);
+    }
+
+    .editor-preview-label {
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      opacity: 0.5;
+      margin-bottom: 6px;
+      user-select: none;
+    }
+
+    .editor-preview-content > :first-child { margin-top: 0; }
+    .editor-preview-content > :last-child { margin-bottom: 0; }
+
+    .editor-visual-pane {
+      padding: 12px 15px;
+      min-height: 100px;
+      outline: none;
+    }
+
+    .editor-visual-pane:focus {
+      box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.3);
+    }
+
+    .editor-visual-pane > :first-child { margin-top: 0; }
+    .editor-visual-pane > :last-child { margin-bottom: 0; }
+
+    .editor-visual-note {
+      font-size: 11px;
+      padding: 5px 10px;
+      background: rgba(210, 153, 34, 0.12);
+      border-bottom: 1px solid var(--border-subtle);
+      color: #e3b341;
+    }
+
+    body.vscode-light .editor-visual-note,
+    body[data-preview-theme="paper"] .editor-visual-note {
+      color: #9a6700;
+    }
+
+    body[data-preview-theme="paper"] .editor-preview-pane,
+    body[data-preview-theme="paper"] .editor-visual-pane {
+      background: #f8f6f1;
+      color: #1f2328;
     }
 
     .editor-toolbar-sep {
@@ -1644,8 +1753,10 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
       const selectTheme = document.getElementById('select-theme');
       const rawMarkdownB64 = ${JSON.stringify(currentMarkdownB64)};
       let editMode = false;
+      let preferredEditorMode = 'split';
       let activeEditor = null;
       const pendingImageRequests = new Map();
+      const pendingPreviewRequests = new Map();
       const btnOnlyChanges = document.getElementById('btn-only-changes');
       const btnInline = document.getElementById('btn-inline');
       const btnSbs = document.getElementById('btn-sbs');
@@ -1959,11 +2070,20 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
 
       window.addEventListener('message', (event) => {
         const msg = event.data;
-        if (msg && msg.type === 'imagePicked' && msg.requestId) {
+        if (!msg) {
+          return;
+        }
+        if (msg.type === 'imagePicked' && msg.requestId) {
           const cb = pendingImageRequests.get(msg.requestId);
           if (cb) {
             pendingImageRequests.delete(msg.requestId);
             cb(msg.relativePath, msg.fileName);
+          }
+        } else if (msg.type === 'blockPreviewResult' && msg.requestId) {
+          const cb = pendingPreviewRequests.get(msg.requestId);
+          if (cb) {
+            pendingPreviewRequests.delete(msg.requestId);
+            cb(msg.html || '', Boolean(msg.hasMermaid));
           }
         }
       });
@@ -1972,6 +2092,103 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
         const requestId = 'img-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
         pendingImageRequests.set(requestId, onPicked);
         vscode.postMessage({ type: 'pickImage', requestId });
+      }
+
+      function requestLivePreview(markdown, onRendered) {
+        const requestId = 'prev-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
+        pendingPreviewRequests.set(requestId, onRendered);
+        vscode.postMessage({ type: 'previewBlock', requestId, markdown });
+      }
+
+      function domToMarkdown(root) {
+        function serializeChildren(node) {
+          let out = '';
+          node.childNodes.forEach((child) => {
+            out += serializeNode(child);
+          });
+          return out;
+        }
+
+        function serializeNode(node) {
+          if (node.nodeType === 3) {
+            return node.nodeValue || '';
+          }
+          if (node.nodeType !== 1) {
+            return '';
+          }
+          const tag = node.tagName.toLowerCase();
+          if (tag === 'br') return '\\n';
+          if (tag === 'hr') return '---\\n\\n';
+          if (tag === 'strong' || tag === 'b') {
+            const inner = serializeChildren(node).trim();
+            return inner ? '**' + inner + '**' : '';
+          }
+          if (tag === 'em' || tag === 'i') {
+            const inner = serializeChildren(node).trim();
+            return inner ? '*' + inner + '*' : '';
+          }
+          if (tag === 'del' || tag === 's' || tag === 'strike') {
+            const inner = serializeChildren(node).trim();
+            return inner ? '~~' + inner + '~~' : '';
+          }
+          if (tag === 'code') {
+            if (node.parentElement && node.parentElement.tagName.toLowerCase() === 'pre') {
+              return node.textContent || '';
+            }
+            return String.fromCharCode(96) + (node.textContent || '') + String.fromCharCode(96);
+          }
+          if (tag === 'pre') {
+            const lang = node.getAttribute('data-lang') || '';
+            const fence = String.fromCharCode(96, 96, 96);
+            return fence + lang + '\\n' + (node.textContent || '').replace(/\\n$/, '') + '\\n' + fence + '\\n\\n';
+          }
+          if (tag === 'a') {
+            const href = node.getAttribute('href') || '';
+            const text = serializeChildren(node).trim() || href;
+            return '[' + text + '](' + href + ')';
+          }
+          if (tag === 'img') {
+            const src = node.getAttribute('data-raw-src') || node.getAttribute('src') || '';
+            const alt = node.getAttribute('alt') || '';
+            return '![' + alt + '](' + src + ')';
+          }
+          if (/^h[1-6]$/.test(tag)) {
+            const lvl = Number(tag[1]);
+            return '#'.repeat(lvl) + ' ' + serializeChildren(node).trim() + '\\n\\n';
+          }
+          if (tag === 'blockquote') {
+            const inner = serializeChildren(node).trim();
+            return inner.split('\\n').map((l) => '> ' + l).join('\\n') + '\\n\\n';
+          }
+          if (tag === 'ul') {
+            let out = '';
+            Array.from(node.children).forEach((li) => {
+              if (li.tagName.toLowerCase() === 'li') {
+                const cb = li.querySelector('input[type="checkbox"]');
+                const prefix = cb ? (cb.checked ? '- [x] ' : '- [ ] ') : '- ';
+                out += prefix + serializeChildren(li).trim() + '\\n';
+              }
+            });
+            return out + '\\n';
+          }
+          if (tag === 'ol') {
+            let out = '';
+            let idx = 1;
+            Array.from(node.children).forEach((li) => {
+              if (li.tagName.toLowerCase() === 'li') {
+                out += (idx++) + '. ' + serializeChildren(li).trim() + '\\n';
+              }
+            });
+            return out + '\\n';
+          }
+          if (tag === 'p' || tag === 'div') {
+            const inner = serializeChildren(node).trim();
+            return inner ? inner + '\\n\\n' : '';
+          }
+          return serializeChildren(node);
+        }
+
+        return serializeChildren(root).replace(/\\n{3,}/g, '\\n\\n').trim();
       }
 
       function closeActiveEditor() {
@@ -2006,26 +2223,51 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
         const editorEl = document.createElement('div');
         editorEl.className = 'block-editor';
 
+        const isComplexBlock =
+          /^---\\n/.test(initialText) ||
+          new RegExp(String.fromCharCode(96, 96, 96) + 'mermaid', 'i').test(initialText) ||
+          /\\$\\$/.test(initialText) ||
+          /<(?:p|div|h[1-6]|table|details|img)\\b[^>]*>/i.test(initialText);
+
+        let editorMode = isComplexBlock && preferredEditorMode === 'visual' ? 'split' : preferredEditorMode;
+
         editorEl.innerHTML =
           '<div class="editor-toolbar">' +
-            '<button type="button" class="fmt-btn" data-fmt="bold" title="Bold (Cmd/Ctrl+B)"><strong>B</strong></button>' +
-            '<button type="button" class="fmt-btn" data-fmt="italic" title="Italic (Cmd/Ctrl+I)"><em>I</em></button>' +
-            '<button type="button" class="fmt-btn" data-fmt="strike" title="Strikethrough"><s>S</s></button>' +
-            '<button type="button" class="fmt-btn" data-fmt="code" title="Inline code">&lt;/&gt;</button>' +
-            '<button type="button" class="fmt-btn" data-fmt="link" title="Link (Cmd/Ctrl+K)">Link</button>' +
-            '<span class="editor-toolbar-sep"></span>' +
-            '<button type="button" class="fmt-btn" data-fmt="h2" title="Heading 2">H2</button>' +
-            '<button type="button" class="fmt-btn" data-fmt="list" title="Bullet list">• List</button>' +
-            '<button type="button" class="fmt-btn" data-fmt="task" title="Checklist">☑ Task</button>' +
-            '<button type="button" class="fmt-btn" data-fmt="alert" title="GitHub Note Alert">Alert</button>' +
-            '<button type="button" class="fmt-btn" data-fmt="table" title="Insert table">Table</button>' +
-            '<button type="button" class="fmt-btn" data-fmt="math" title="KaTeX Math">Math</button>' +
-            '<button type="button" class="fmt-btn" data-fmt="html-center" title="HTML Centered block">HTML Center</button>' +
-            '<span class="editor-toolbar-sep"></span>' +
-            '<button type="button" class="fmt-btn fmt-btn-accent" data-fmt="image" title="Insert or replace image from workspace">🖼 Image</button>' +
+            '<div class="editor-toolbar-group">' +
+              '<button type="button" class="fmt-btn" data-fmt="bold" title="Bold (Cmd/Ctrl+B)"><strong>B</strong></button>' +
+              '<button type="button" class="fmt-btn" data-fmt="italic" title="Italic (Cmd/Ctrl+I)"><em>I</em></button>' +
+              '<button type="button" class="fmt-btn" data-fmt="strike" title="Strikethrough"><s>S</s></button>' +
+              '<button type="button" class="fmt-btn" data-fmt="code" title="Inline code">&lt;/&gt;</button>' +
+              '<button type="button" class="fmt-btn" data-fmt="link" title="Link (Cmd/Ctrl+K)">Link</button>' +
+              '<span class="editor-toolbar-sep"></span>' +
+              '<button type="button" class="fmt-btn" data-fmt="h2" title="Heading 2">H2</button>' +
+              '<button type="button" class="fmt-btn" data-fmt="list" title="Bullet list">• List</button>' +
+              '<button type="button" class="fmt-btn" data-fmt="task" title="Checklist">☑ Task</button>' +
+              '<button type="button" class="fmt-btn" data-fmt="alert" title="GitHub Note Alert">Alert</button>' +
+              '<button type="button" class="fmt-btn" data-fmt="table" title="Insert table">Table</button>' +
+              '<button type="button" class="fmt-btn" data-fmt="math" title="KaTeX Math">Math</button>' +
+              '<button type="button" class="fmt-btn" data-fmt="html-center" title="HTML Centered block">HTML</button>' +
+              '<span class="editor-toolbar-sep"></span>' +
+              '<button type="button" class="fmt-btn fmt-btn-accent" data-fmt="image" title="Insert or replace image from workspace">🖼 Image</button>' +
+            '</div>' +
+            '<div class="editor-mode-tabs" role="tablist">' +
+              '<button type="button" class="editor-mode-btn" data-editor-mode="visual" title="Edit formatted text directly (WYSIWYG)">Visual</button>' +
+              '<button type="button" class="editor-mode-btn" data-editor-mode="split" title="Markdown + Live Preview side-by-side">Split</button>' +
+              '<button type="button" class="editor-mode-btn" data-editor-mode="markdown" title="Markdown / HTML code only">Markdown</button>' +
+            '</div>' +
           '</div>' +
-          '<textarea class="editor-textarea" spellcheck="false" placeholder="Write Markdown or HTML... Type / on a new line for styling suggestions"></textarea>' +
-          '<div class="slash-menu hidden"></div>' +
+          '<div class="editor-visual-note hidden">This block uses raw HTML / Mermaid / KaTeX / Frontmatter — Split mode preserves exact syntax.</div>' +
+          '<div class="editor-body">' +
+            '<div class="editor-source-pane">' +
+              '<textarea class="editor-textarea" spellcheck="false" placeholder="Write Markdown or HTML... Type / on a new line for styling suggestions"></textarea>' +
+              '<div class="slash-menu hidden"></div>' +
+            '</div>' +
+            '<div class="editor-preview-pane markdown-body">' +
+              '<div class="editor-preview-label">Live Preview</div>' +
+              '<div class="editor-preview-content"></div>' +
+            '</div>' +
+            '<div class="editor-visual-pane markdown-body hidden" contenteditable="true"></div>' +
+          '</div>' +
           '<div class="editor-footer">' +
             '<span class="editor-hint">Cmd/Ctrl+Enter Save · Esc Cancel · Type <code>/</code> for styling suggestions</span>' +
             '<div class="editor-actions">' +
@@ -2036,7 +2278,92 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
 
         const ta = editorEl.querySelector('.editor-textarea');
         const slashMenu = editorEl.querySelector('.slash-menu');
+        const editorBody = editorEl.querySelector('.editor-body');
+        const sourcePane = editorEl.querySelector('.editor-source-pane');
+        const previewPane = editorEl.querySelector('.editor-preview-pane');
+        const previewContent = editorEl.querySelector('.editor-preview-content');
+        const visualPane = editorEl.querySelector('.editor-visual-pane');
+        const visualNote = editorEl.querySelector('.editor-visual-note');
         ta.value = initialText;
+
+        let previewTimer = null;
+        let visualDirty = false;
+
+        function refreshPreview(markdownText, targetEl) {
+          requestLivePreview(markdownText, (html, hasMermaid) => {
+            targetEl.innerHTML = html || '<p style="opacity:0.45;">Nothing to preview yet...</p>';
+            if (hasMermaid) {
+              void renderMermaidDiagrams();
+            }
+          });
+        }
+
+        function scheduleLivePreview() {
+          if (editorMode !== 'split') {
+            return;
+          }
+          if (previewTimer) {
+            clearTimeout(previewTimer);
+          }
+          previewTimer = setTimeout(() => {
+            refreshPreview(ta.value, previewContent);
+          }, 140);
+        }
+
+        function setEditorMode(nextMode) {
+          if (editorMode === 'visual' && nextMode !== 'visual' && visualDirty) {
+            ta.value = domToMarkdown(visualPane);
+            visualDirty = false;
+          }
+          editorMode = nextMode;
+          preferredEditorMode = nextMode;
+
+          editorEl.querySelectorAll('[data-editor-mode]').forEach((b) => {
+            b.classList.toggle('active', b.getAttribute('data-editor-mode') === nextMode);
+          });
+
+          editorBody.classList.toggle('mode-split', nextMode === 'split');
+          sourcePane.classList.toggle('hidden', nextMode === 'visual');
+          previewPane.classList.toggle('hidden', nextMode !== 'split');
+          visualPane.classList.toggle('hidden', nextMode !== 'visual');
+          visualNote.classList.toggle('hidden', !(nextMode === 'visual' && isComplexBlock));
+
+          if (nextMode === 'split') {
+            refreshPreview(ta.value, previewContent);
+            autoResizeTextarea(ta);
+            ta.focus();
+          } else if (nextMode === 'markdown') {
+            autoResizeTextarea(ta);
+            ta.focus();
+          } else if (nextMode === 'visual') {
+            visualDirty = false;
+            refreshPreview(ta.value, visualPane);
+            setTimeout(() => visualPane.focus(), 40);
+          }
+        }
+
+        visualPane.addEventListener('input', () => {
+          visualDirty = true;
+        });
+
+        visualPane.addEventListener('keydown', (e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+            e.preventDefault();
+            saveEdit();
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            closeActiveEditor();
+          }
+        });
+
+        editorEl.querySelectorAll('[data-editor-mode]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const m = btn.getAttribute('data-editor-mode');
+            if (m) {
+              setEditorMode(m);
+            }
+          });
+        });
 
         if (blockEl) {
           blockEl.classList.add('hidden');
@@ -2052,9 +2379,10 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
         }
 
         activeEditor = { blockEl, editorEl, startLine, endLine };
-        autoResizeTextarea(ta);
-        ta.focus();
-        ta.setSelectionRange(ta.value.length, ta.value.length);
+        setEditorMode(editorMode);
+        if (editorMode !== 'visual') {
+          ta.setSelectionRange(ta.value.length, ta.value.length);
+        }
 
         let slashMatches = [];
         let slashActiveIdx = 0;
@@ -2070,11 +2398,17 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
           ta.setRangeText('', lineStart, cursor, 'end');
           hideSlashMenu();
           if (item.action === 'pickImage') {
-            requestImagePick((relPath, fileName) => applyPickedImageToTextarea(ta, relPath, fileName));
+            requestImagePick((relPath, fileName) => {
+              applyPickedImageToTextarea(ta, relPath, fileName);
+              if (editorMode === 'split') {
+                refreshPreview(ta.value, previewContent);
+              }
+            });
             return;
           }
           ta.setRangeText(item.snippet, ta.selectionStart, ta.selectionEnd, 'end');
           autoResizeTextarea(ta);
+          scheduleLivePreview();
           ta.focus();
         }
 
@@ -2128,6 +2462,9 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
         }
 
         function saveEdit() {
+          if (editorMode === 'visual' && visualDirty) {
+            ta.value = domToMarkdown(visualPane);
+          }
           const newText = customRange ? '\\n' + ta.value : ta.value;
           vscode.postMessage({
             type: 'applyBlockEdit',
@@ -2141,6 +2478,7 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
         ta.addEventListener('input', () => {
           autoResizeTextarea(ta);
           updateSlashMenu();
+          scheduleLivePreview();
         });
 
         ta.addEventListener('keydown', (e) => {
@@ -2192,6 +2530,16 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
         editorEl.querySelectorAll('[data-fmt]').forEach((btn) => {
           btn.addEventListener('click', () => {
             const fmt = btn.getAttribute('data-fmt');
+            if (editorMode === 'visual') {
+              visualPane.focus();
+              if (fmt === 'bold') { document.execCommand('bold'); visualDirty = true; return; }
+              if (fmt === 'italic') { document.execCommand('italic'); visualDirty = true; return; }
+              if (fmt === 'strike') { document.execCommand('strikeThrough'); visualDirty = true; return; }
+              if (fmt === 'h2') { document.execCommand('formatBlock', false, '<h2>'); visualDirty = true; return; }
+              if (fmt === 'list') { document.execCommand('insertUnorderedList'); visualDirty = true; return; }
+              // For rich Markdown/HTML/Image snippets, switch seamlessly to Split mode
+              setEditorMode('split');
+            }
             if (fmt === 'bold') wrapSelection(ta, '**', '**', 'bold text');
             else if (fmt === 'italic') wrapSelection(ta, '*', '*', 'italic text');
             else if (fmt === 'strike') wrapSelection(ta, '~~', '~~', 'strikethrough');
@@ -2208,8 +2556,15 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
             } else if (fmt === 'html-center') {
               wrapSelection(ta, '<p align="center">\\n  ', '\\n</p>', 'Centered content');
             } else if (fmt === 'image') {
-              requestImagePick((relPath, fileName) => applyPickedImageToTextarea(ta, relPath, fileName));
+              requestImagePick((relPath, fileName) => {
+                applyPickedImageToTextarea(ta, relPath, fileName);
+                if (editorMode === 'split') {
+                  refreshPreview(ta.value, previewContent);
+                }
+              });
+              return;
             }
+            scheduleLivePreview();
           });
         });
 

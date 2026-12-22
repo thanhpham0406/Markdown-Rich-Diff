@@ -1342,6 +1342,43 @@ function renderFrontmatterDiff(
   };
 }
 
+export function renderMarkdownFragment(
+  markdown: string,
+  options: { resolveImageSrc?: (src: string) => string } = {}
+): { html: string; hasMermaid: boolean; hasMath: boolean } {
+  let hasMath = false;
+  let hasMermaid = false;
+  const md = createMarkdownRenderer(options.resolveImageSrc, () => {
+    hasMath = true;
+  });
+
+  const split = splitFrontmatter(markdown);
+  const parts: string[] = [];
+
+  if (split.frontmatter !== null) {
+    const fmHtml = renderFrontmatterDiff(split.frontmatter, split.frontmatter, () => 0);
+    if (fmHtml.inlineHtml) {
+      parts.push(fmHtml.inlineHtml);
+    }
+  }
+
+  const blocks = renderBlocksWithLineMap(md, split.body, split.bodyStartLine);
+  for (const b of blocks) {
+    if (b.tag === 'mermaid') {
+      hasMermaid = true;
+      parts.push(renderMermaidSingle(b.mermaidSource ?? '', 'equal'));
+    } else {
+      parts.push(b.html);
+    }
+  }
+
+  return {
+    html: parts.join('\n'),
+    hasMermaid,
+    hasMath,
+  };
+}
+
 export function renderMarkdownDiff(
   oldMarkdown: string,
   newMarkdown: string,

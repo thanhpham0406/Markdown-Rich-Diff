@@ -2,7 +2,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { BaseRef, getBaseBinaryFile, getBaseContent, getRepoRoot, listGitRefOptions } from './git';
-import { MermaidViewMode, renderMarkdownDiff } from './markdownDiff';
+import { MermaidViewMode, renderMarkdownDiff, renderMarkdownFragment } from './markdownDiff';
 import { buildWebviewHtml, PreviewTheme, ViewMode } from './webview';
 
 function getConfig() {
@@ -34,6 +34,7 @@ interface PanelSession {
   onlyChanges: boolean;
   tocOpen: boolean;
   baseRef: BaseRef;
+  localResourceRoots: vscode.Uri[];
   disposables: vscode.Disposable[];
   timer?: NodeJS.Timeout;
 }
@@ -132,14 +133,41 @@ function extractLocalImageSources(markdown: string): string[] {
   return Array.from(found);
 }
 
-function createImageResolver(filePath: string, webview: vscode.Webview): (src: string) => string {
+function safeDecodeUriComponent(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+function ensureResourceRoot(session: PanelSession, dirPath: string): void {
+  const normalized = path.resolve(dirPath);
+  if (session.localResourceRoots.some((u) => path.resolve(u.fsPath) === normalized)) {
+    return;
+  }
+  session.localResourceRoots.push(vscode.Uri.file(normalized));
+  session.panel.webview.options = {
+    enableScripts: true,
+    localResourceRoots: session.localResourceRoots,
+  };
+}
+
+function createImageResolver(
+  filePath: string,
+  webview: vscode.Webview,
+  session?: PanelSession
+): (src: string) => string {
   const fileDir = path.dirname(filePath);
   return (src: string) => {
     if (!isLocalImageSrc(src)) {
       return src;
     }
-    const cleanSrc = src.split('?')[0].split('#')[0];
+    const cleanSrc = safeDecodeUriComponent(src.split('?')[0].split('#')[0]);
     const resolved = path.isAbsolute(cleanSrc) ? cleanSrc : path.resolve(fileDir, cleanSrc);
+    if (session) {
+      ensureResourceRoot(session, path.dirname(resolved));
+    }
     return webview.asWebviewUri(vscode.Uri.file(resolved)).toString();
   };
 }
@@ -193,7 +221,7 @@ async function updatePanel(session: PanelSession): Promise<void> {
     ]);
 
     const cfg = getConfig();
-    const newImageResolver = createImageResolver(filePath, session.panel.webview);
+    const newImageResolver = createImageResolver(filePath, session.panel.webview, session);
     const oldImageResolver = await createOldImageResolver(
       filePath,
       baseResult.repoRoot,
@@ -324,7 +352,9 @@ async function pickImageForSession(session: PanelSession, requestId: string): Pr
   }
 
   const chosenPath = picked[0].fsPath;
-  const relPath = path.relative(fileDir, chosenPath).split(path.sep).join('/');
+  ensureResourceRoot(session, path.dirname(chosenPath));
+  const rawRelPath = path.relative(fileDir, chosenPath).split(path.sep).join('/');
+  const relPath = rawRelPath.replace(/ /g, '%20');
   const fileName = path.basename(chosenPath, path.extname(chosenPath));
 
   await session.panel.webview.postMessage({
@@ -393,6 +423,7 @@ async function openRenderedDiff(arg?: unknown): Promise<void> {
     onlyChanges: cfg.defaultOnlyChanges,
     tocOpen: cfg.defaultShowToc,
     baseRef: { kind: 'head' },
+    localResourceRoots,
     disposables: [],
   };
 
@@ -410,6 +441,7 @@ async function openRenderedDiff(arg?: unknown): Promise<void> {
         endLine?: number;
         newText?: string;
         requestId?: string;
+        markdown?: string;
       }) => {
         if (msg.type === 'stateChanged') {
           if (msg.mode === 'inline' || msg.mode === 'side-by-side') {
@@ -441,6 +473,20 @@ async function openRenderedDiff(arg?: unknown): Promise<void> {
           void applyBlockEdit(session, msg.startLine, msg.endLine, msg.newText);
         } else if (msg.type === 'pickImage' && typeof msg.requestId === 'string') {
           void pickImageForSession(session, msg.requestId);
+        } else if (
+          msg.type === 'previewBlock' &&
+          typeof msg.requestId === 'string' &&
+          typeof msg.markdown === 'string'
+        ) {
+          const rendered = renderMarkdownFragment(msg.markdown, {
+            resolveImageSrc: createImageResolver(session.uri.fsPath, session.panel.webview, session),
+          });
+          void session.panel.webview.postMessage({
+            type: 'blockPreviewResult',
+            requestId: msg.requestId,
+            html: rendered.html,
+            hasMermaid: rendered.hasMermaid,
+          });
         }
       }
     )
