@@ -10,6 +10,7 @@ function getConfig() {
   const viewMode = cfg.get<string>('defaultViewMode', 'inline');
   const mermaidView = cfg.get<string>('defaultMermaidView', 'both');
   const previewTheme = cfg.get<string>('previewTheme', 'auto');
+  const openLocation = cfg.get<string>('openLocation', 'active');
   return {
     defaultViewMode: (viewMode === 'side-by-side' ? 'side-by-side' : 'inline') as ViewMode,
     defaultShowToc: cfg.get<boolean>('defaultShowToc', false),
@@ -20,6 +21,7 @@ function getConfig() {
     previewTheme: (
       previewTheme === 'github' || previewTheme === 'paper' ? previewTheme : 'auto'
     ) as PreviewTheme,
+    openLocation: (openLocation === 'beside' ? 'beside' : 'active') as 'active' | 'beside',
     autoRefresh: cfg.get<boolean>('autoRefresh', true),
   };
 }
@@ -39,17 +41,30 @@ interface PanelSession {
 const sessions = new Map<string, PanelSession>();
 let extensionUri: vscode.Uri;
 
+function normalizeToFileUri(uri: vscode.Uri | undefined): vscode.Uri | undefined {
+  if (!uri) {
+    return undefined;
+  }
+  if (uri.scheme === 'file') {
+    return uri;
+  }
+  if (uri.fsPath) {
+    return vscode.Uri.file(uri.fsPath);
+  }
+  return undefined;
+}
+
 function resolveTargetUri(arg?: unknown): vscode.Uri | undefined {
   if (arg instanceof vscode.Uri) {
-    return arg;
+    return normalizeToFileUri(arg);
   }
   if (arg && typeof arg === 'object' && 'resourceUri' in arg) {
     const candidate = (arg as { resourceUri?: unknown }).resourceUri;
     if (candidate instanceof vscode.Uri) {
-      return candidate;
+      return normalizeToFileUri(candidate);
     }
   }
-  return vscode.window.activeTextEditor?.document.uri;
+  return normalizeToFileUri(vscode.window.activeTextEditor?.document.uri);
 }
 
 async function readCurrentContent(uri: vscode.Uri): Promise<string> {
@@ -212,6 +227,7 @@ async function updatePanel(session: PanelSession): Promise<void> {
       cspSource: session.panel.webview.cspSource,
       mermaidScriptUri,
       katexCssUri,
+      currentMarkdown: currentContent,
       diff,
     });
   } catch (err) {
@@ -248,17 +264,99 @@ async function promptBaseRef(session: PanelSession): Promise<void> {
   await updatePanel(session);
 }
 
+async function applyBlockEdit(
+  session: PanelSession,
+  startLine: number,
+  endLine: number,
+  newText: string
+): Promise<void> {
+  const doc = await vscode.workspace.openTextDocument(session.uri);
+  const wasDirty = doc.isDirty;
+  const lineCount = doc.lineCount;
+  const safeStart = Math.max(0, Math.min(startLine, lineCount));
+  const safeEnd = Math.max(safeStart, Math.min(endLine, lineCount));
+
+  const startPos = new vscode.Position(safeStart, 0);
+  let endPos: vscode.Position;
+  let replacement = newText.replace(/\r\n/g, '\n');
+
+  if (safeEnd < lineCount) {
+    endPos = new vscode.Position(safeEnd, 0);
+    if (replacement.length > 0 && !replacement.endsWith('\n')) {
+      replacement += '\n';
+    }
+  } else {
+    const lastLine = Math.max(0, lineCount - 1);
+    endPos = new vscode.Position(lastLine, doc.lineAt(lastLine).text.length);
+    if (replacement.endsWith('\n') && !doc.getText().endsWith('\n')) {
+      replacement = replacement.slice(0, -1);
+    }
+  }
+
+  const edit = new vscode.WorkspaceEdit();
+  edit.replace(session.uri, new vscode.Range(startPos, endPos), replacement);
+  const ok = await vscode.workspace.applyEdit(edit);
+  if (!ok) {
+    vscode.window.showErrorMessage('Failed to apply edit to Markdown file.');
+    return;
+  }
+  if (!wasDirty) {
+    await doc.save();
+  }
+  await updatePanel(session);
+}
+
+async function pickImageForSession(session: PanelSession, requestId: string): Promise<void> {
+  const fileDir = path.dirname(session.uri.fsPath);
+  const picked = await vscode.window.showOpenDialog({
+    canSelectFiles: true,
+    canSelectFolders: false,
+    canSelectMany: false,
+    defaultUri: vscode.Uri.file(fileDir),
+    title: 'Select Image to Insert / Replace',
+    filters: {
+      Images: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'avif'],
+    },
+  });
+
+  if (!picked || picked.length === 0) {
+    return;
+  }
+
+  const chosenPath = picked[0].fsPath;
+  const relPath = path.relative(fileDir, chosenPath).split(path.sep).join('/');
+  const fileName = path.basename(chosenPath, path.extname(chosenPath));
+
+  await session.panel.webview.postMessage({
+    type: 'imagePicked',
+    requestId,
+    relativePath: relPath,
+    fileName,
+  });
+}
+
 async function openRenderedDiff(arg?: unknown): Promise<void> {
   const uri = resolveTargetUri(arg);
   if (!uri || uri.scheme !== 'file') {
     vscode.window.showWarningMessage('Open a local Markdown (.md) file first.');
     return;
   }
+  const ext = path.extname(uri.fsPath).toLowerCase();
+  if (ext !== '.md' && ext !== '.markdown' && ext !== '.mdx') {
+    vscode.window.showInformationMessage(
+      'Markdown Rich Diff Preview only supports Markdown (.md, .markdown, .mdx) files.'
+    );
+    return;
+  }
+
+  const cfg = getConfig();
+  const targetColumn =
+    cfg.openLocation === 'beside' ? vscode.ViewColumn.Beside : vscode.ViewColumn.Active;
 
   const key = uri.fsPath;
   const existing = sessions.get(key);
   if (existing) {
-    existing.panel.reveal(vscode.ViewColumn.Beside);
+    existing.panel.reveal(targetColumn);
     await updatePanel(existing);
     return;
   }
@@ -279,7 +377,7 @@ async function openRenderedDiff(arg?: unknown): Promise<void> {
   const panel = vscode.window.createWebviewPanel(
     'mdRenderedDiff',
     `Diff: ${fileName}`,
-    vscode.ViewColumn.Beside,
+    targetColumn,
     {
       enableScripts: true,
       retainContextWhenHidden: true,
@@ -287,7 +385,6 @@ async function openRenderedDiff(arg?: unknown): Promise<void> {
     }
   );
 
-  const cfg = getConfig();
   const session: PanelSession = {
     uri,
     panel,
@@ -309,6 +406,10 @@ async function openRenderedDiff(arg?: unknown): Promise<void> {
         previewTheme?: PreviewTheme;
         onlyChanges?: boolean;
         tocOpen?: boolean;
+        startLine?: number;
+        endLine?: number;
+        newText?: string;
+        requestId?: string;
       }) => {
         if (msg.type === 'stateChanged') {
           if (msg.mode === 'inline' || msg.mode === 'side-by-side') {
@@ -331,6 +432,15 @@ async function openRenderedDiff(arg?: unknown): Promise<void> {
           void updatePanel(session);
         } else if (msg.type === 'selectBaseRef') {
           void promptBaseRef(session);
+        } else if (
+          msg.type === 'applyBlockEdit' &&
+          typeof msg.startLine === 'number' &&
+          typeof msg.endLine === 'number' &&
+          typeof msg.newText === 'string'
+        ) {
+          void applyBlockEdit(session, msg.startLine, msg.endLine, msg.newText);
+        } else if (msg.type === 'pickImage' && typeof msg.requestId === 'string') {
+          void pickImageForSession(session, msg.requestId);
         }
       }
     )

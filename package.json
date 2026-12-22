@@ -104,6 +104,15 @@
           ],
           "default": "auto",
           "markdownDescription": "Preview reading theme (`auto` follows VS Code, `github` uses GitHub Markdown styling, `paper` uses an editorial warm-paper Serif theme)."
+        },
+        "mdRenderedDiff.openLocation": {
+          "type": "string",
+          "enum": [
+            "active",
+            "beside"
+          ],
+          "default": "active",
+          "markdownDescription": "Where to open the Rendered Diff tab (`active` opens in the current editor group; `beside` splits into a new column)."
         }
       }
     },
@@ -111,22 +120,22 @@
       "editor/title": [
         {
           "command": "mdRenderedDiff.open",
-          "when": "resourceLangId == markdown",
-          "group": "navigation"
+          "when": "resourceLangId == markdown || resourceExtname == .md || resourceExtname == .markdown || resourceExtname == .mdx",
+          "group": "navigation@1"
         }
       ],
       "explorer/context": [
         {
           "command": "mdRenderedDiff.open",
-          "when": "resourceExtname == .md",
+          "when": "resourceExtname == .md || resourceExtname == .markdown || resourceExtname == .mdx",
           "group": "navigation"
         }
       ],
       "scm/resourceState/context": [
         {
           "command": "mdRenderedDiff.open",
-          "when": "resourceExtname == .md",
-          "group": "inline"
+          "when": "scmProvider == git && (scmResourceGroup == workingTree || scmResourceGroup == index || scmResourceGroup == untracked)",
+          "group": "navigation"
         }
       ]
     }

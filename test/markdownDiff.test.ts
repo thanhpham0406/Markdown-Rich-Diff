@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { renderMarkdownDiff, splitFrontmatter, splitTopLevelBlocks } from '../src/markdownDiff';
+import { buildWebviewHtml } from '../src/webview';
 
 test('splitFrontmatter extracts YAML frontmatter cleanly', () => {
   const md = '---\nid: PRO-001\nstatus: draft\n---\n\n# Title\n';
@@ -253,4 +254,51 @@ test('resolveOldImageSrc resolves base-ref images independently from working-tre
 
   assert.match(res.sideBySideRows[0].leftHtml, /data:image\/jpeg;base64,OLD_media\/demo\.jpg/);
   assert.match(res.sideBySideRows[0].rightHtml, /vscode-webview:\/\/new\/media\/demo\.png/);
+});
+
+test('working-tree blocks include exact source line ranges accounting for frontmatter', () => {
+  const md = [
+    '---',
+    'title: Demo',
+    '---',
+    '',
+    '# Heading',
+    '',
+    'Hello paragraph.',
+  ].join('\n');
+
+  const res = renderMarkdownDiff(md, md);
+  // Frontmatter is lines 0..3, Heading is line 4..5, Paragraph is line 6..7
+  assert.equal(res.sideBySideRows[0].newSrcStart, 0);
+  assert.equal(res.sideBySideRows[0].newSrcEnd, 3);
+  assert.equal(res.sideBySideRows[1].newSrcStart, 4);
+  assert.equal(res.sideBySideRows[1].newSrcEnd, 5);
+  assert.equal(res.sideBySideRows[2].newSrcStart, 6);
+  assert.equal(res.sideBySideRows[2].newSrcEnd, 7);
+  assert.match(res.inlineHtml, /data-src-start="4" data-src-end="5"/);
+  assert.match(res.inlineHtml, /data-src-start="6" data-src-end="7"/);
+});
+
+test('buildWebviewHtml emits syntactically valid inline JavaScript', () => {
+  const md = '# Title\n\nHello **world**.\n';
+  const diff = renderMarkdownDiff('# Title\n\nOld.\n', md);
+  const html = buildWebviewHtml({
+    fileName: 'test.md',
+    relativePath: 'test.md',
+    baseRefLabel: 'HEAD',
+    isNewFile: false,
+    isGitRepo: true,
+    mode: 'side-by-side',
+    previewTheme: 'paper',
+    onlyChanges: false,
+    tocOpen: false,
+    cspSource: 'vscode-webview://test',
+    currentMarkdown: md,
+    diff,
+  });
+
+  const scriptMatch = html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, 'Expected inline script block');
+  // Throws SyntaxError if any escaping bug exists inside the inline webview script
+  assert.doesNotThrow(() => new Function(scriptMatch[1]));
 });

@@ -25,6 +25,8 @@ export interface SideBySideRow {
   headingId?: string;
   isHeading?: boolean;
   sectionIndex?: number;
+  newSrcStart?: number;
+  newSrcEnd?: number;
 }
 
 export type MermaidViewMode = 'both' | 'diagram' | 'code';
@@ -51,6 +53,8 @@ interface HtmlBlock {
   html: string;
   text: string;
   mermaidSource?: string;
+  srcStart?: number;
+  srcEnd?: number;
 }
 
 interface InlineToken {
@@ -366,19 +370,74 @@ function applyTaskLists(html: string): string {
 export function splitFrontmatter(markdown: string): {
   frontmatter: string | null;
   body: string;
+  bodyStartLine: number;
 } {
   const normalized = normalizeNewlines(markdown);
   if (!normalized.startsWith('---\n')) {
-    return { frontmatter: null, body: normalized };
+    return { frontmatter: null, body: normalized, bodyStartLine: 0 };
   }
   const match = normalized.match(/^---\n([\s\S]*?)\n---(?:\n|$)/);
   if (!match) {
-    return { frontmatter: null, body: normalized };
+    return { frontmatter: null, body: normalized, bodyStartLine: 0 };
   }
+  const consumed = match[0];
+  const bodyStartLine = consumed.endsWith('\n')
+    ? consumed.split('\n').length - 1
+    : consumed.split('\n').length;
   return {
     frontmatter: match[1],
-    body: normalized.slice(match[0].length),
+    body: normalized.slice(consumed.length),
+    bodyStartLine,
   };
+}
+
+function renderBlocksWithLineMap(
+  md: MarkdownIt,
+  body: string,
+  lineOffset: number
+): HtmlBlock[] {
+  const env = {};
+  const tokens = md.parse(body, env);
+  const blocks: HtmlBlock[] = [];
+
+  let i = 0;
+  while (i < tokens.length) {
+    const startTok = tokens[i];
+    let endIdx = i + 1;
+
+    if (startTok.nesting === 1) {
+      let depth = 1;
+      while (endIdx < tokens.length && depth > 0) {
+        depth += tokens[endIdx].nesting;
+        endIdx++;
+      }
+    }
+
+    const slice = tokens.slice(i, endIdx);
+    const rawHtml = md.renderer.render(slice, md.options, env);
+    const processed = applyGitHubAlerts(applyTaskLists(rawHtml));
+    const parsedBlocks = splitTopLevelBlocks(processed);
+
+    const mapStart = startTok.map ? startTok.map[0] + lineOffset : undefined;
+    const mapEnd = startTok.map ? startTok.map[1] + lineOffset : undefined;
+
+    for (const b of parsedBlocks) {
+      b.srcStart = mapStart;
+      b.srcEnd = mapEnd;
+      blocks.push(b);
+    }
+
+    i = endIdx;
+  }
+
+  return blocks;
+}
+
+function srcRangeAttrs(start?: number, end?: number): string {
+  if (start === undefined || end === undefined) {
+    return '';
+  }
+  return ` data-src-start="${start}" data-src-end="${end}"`;
 }
 
 function stripTags(html: string): string {
@@ -1322,6 +1381,8 @@ export function renderMarkdownDiff(
     html: string;
     sectionIndex?: number;
     isEqualHeading?: boolean;
+    srcStart?: number;
+    srcEnd?: number;
   }> = [];
   const sideBySideRows: SideBySideRow[] = [];
 
@@ -1361,10 +1422,18 @@ export function renderMarkdownDiff(
   };
 
   const fmDiff = renderFrontmatterDiff(oldSplit.frontmatter, newSplit.frontmatter, nextChangeIdx);
+  const fmSrcStart = newSplit.frontmatter !== null ? 0 : undefined;
+  const fmSrcEnd = newSplit.frontmatter !== null ? newSplit.bodyStartLine : undefined;
   if (fmDiff.inlineHtml) {
-    inlineEntries.push({ html: fmDiff.inlineHtml });
+    const fmWrapped =
+      fmSrcStart !== undefined && fmSrcEnd !== undefined
+        ? `<div class="editable-block"${srcRangeAttrs(fmSrcStart, fmSrcEnd)}>${fmDiff.inlineHtml}</div>`
+        : fmDiff.inlineHtml;
+    inlineEntries.push({ html: fmWrapped });
   }
   if (fmDiff.row) {
+    fmDiff.row.newSrcStart = fmSrcStart;
+    fmDiff.row.newSrcEnd = fmSrcEnd;
     sideBySideRows.push(fmDiff.row);
     if (fmDiff.changed) {
       if (fmDiff.row.kind === 'added') {
@@ -1377,11 +1446,8 @@ export function renderMarkdownDiff(
     }
   }
 
-  const oldHtml = applyGitHubAlerts(applyTaskLists(oldMd.render(oldSplit.body)));
-  const newHtml = applyGitHubAlerts(applyTaskLists(newMd.render(newSplit.body)));
-
-  const oldBlocks = splitTopLevelBlocks(oldHtml);
-  const newBlocks = splitTopLevelBlocks(newHtml);
+  const oldBlocks = renderBlocksWithLineMap(oldMd, oldSplit.body, oldSplit.bodyStartLine);
+  const newBlocks = renderBlocksWithLineMap(newMd, newSplit.body, newSplit.bodyStartLine);
 
   const blockDiffs = diffArrays(
     oldBlocks.map((b) => b.html),
@@ -1457,7 +1523,7 @@ export function renderMarkdownDiff(
             : paired.right;
 
           inlineEntries.push({
-            html: `<div class="diff-block diff-block-mod" data-change-idx="${idx}">${inlineBody}</div>`,
+            html: `<div class="diff-block diff-block-mod editable-block" data-change-idx="${idx}"${srcRangeAttrs(newB.srcStart, newB.srcEnd)}>${inlineBody}</div>`,
             sectionIndex: currentSectionIndex,
           });
           sideBySideRows.push({
@@ -1468,6 +1534,8 @@ export function renderMarkdownDiff(
             headingId: headingInfo.id,
             isHeading: Boolean(headingInfo.id),
             sectionIndex: currentSectionIndex,
+            newSrcStart: newB.srcStart,
+            newSrcEnd: newB.srcEnd,
           });
         } else {
           const idx = nextChangeIdx();
@@ -1506,7 +1574,7 @@ export function renderMarkdownDiff(
           rendered = injectIdToOpeningTag(rendered, headingInfo.id);
         }
         inlineEntries.push({
-          html: `<div class="diff-block diff-block-ins" data-change-idx="${idx}">${rendered}</div>`,
+          html: `<div class="diff-block diff-block-ins editable-block" data-change-idx="${idx}"${srcRangeAttrs(newB.srcStart, newB.srcEnd)}>${rendered}</div>`,
           sectionIndex: currentSectionIndex,
         });
         sideBySideRows.push({
@@ -1517,6 +1585,8 @@ export function renderMarkdownDiff(
           headingId: headingInfo.id,
           isHeading: Boolean(headingInfo.id),
           sectionIndex: currentSectionIndex,
+          newSrcStart: newB.srcStart,
+          newSrcEnd: newB.srcEnd,
         });
       }
 
@@ -1558,7 +1628,7 @@ export function renderMarkdownDiff(
           rendered = injectIdToOpeningTag(rendered, headingInfo.id);
         }
         inlineEntries.push({
-          html: `<div class="diff-block diff-block-ins" data-change-idx="${idx}">${rendered}</div>`,
+          html: `<div class="diff-block diff-block-ins editable-block" data-change-idx="${idx}"${srcRangeAttrs(newB.srcStart, newB.srcEnd)}>${rendered}</div>`,
           sectionIndex: currentSectionIndex,
         });
         sideBySideRows.push({
@@ -1569,6 +1639,8 @@ export function renderMarkdownDiff(
           headingId: headingInfo.id,
           isHeading: Boolean(headingInfo.id),
           sectionIndex: currentSectionIndex,
+          newSrcStart: newB.srcStart,
+          newSrcEnd: newB.srcEnd,
         });
       }
     } else {
@@ -1587,10 +1659,12 @@ export function renderMarkdownDiff(
             html: rendered,
             sectionIndex: headingInfo.sectionIndex,
             isEqualHeading: true,
+            srcStart: eqB.srcStart,
+            srcEnd: eqB.srcEnd,
           });
         } else {
           inlineEntries.push({
-            html: `<div class="diff-equal">${rendered}</div>`,
+            html: `<div class="diff-equal editable-block"${srcRangeAttrs(eqB.srcStart, eqB.srcEnd)}>${rendered}</div>`,
             sectionIndex: currentSectionIndex,
           });
         }
@@ -1601,6 +1675,8 @@ export function renderMarkdownDiff(
           headingId: headingInfo.id,
           isHeading: Boolean(headingInfo.id),
           sectionIndex: headingInfo.sectionIndex ?? currentSectionIndex,
+          newSrcStart: eqB.srcStart,
+          newSrcEnd: eqB.srcEnd,
         });
       }
     }
@@ -1610,8 +1686,8 @@ export function renderMarkdownDiff(
     .map((entry) => {
       if (entry.isEqualHeading && entry.sectionIndex !== undefined) {
         const hasSectionChanges = toc[entry.sectionIndex]?.hasChanges ?? false;
-        const cls = hasSectionChanges ? 'diff-heading-ctx' : 'diff-equal';
-        return `<div class="${cls}">${entry.html}</div>`;
+        const cls = hasSectionChanges ? 'diff-heading-ctx editable-block' : 'diff-equal editable-block';
+        return `<div class="${cls}"${srcRangeAttrs(entry.srcStart, entry.srcEnd)}>${entry.html}</div>`;
       }
       return entry.html;
     })

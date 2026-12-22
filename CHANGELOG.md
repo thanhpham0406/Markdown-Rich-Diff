@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0
+
+- Added **Direct Inline Block Editing** in the Working Tree pane (hover any block and click **Edit**, double-click a block, or toggle **Edit** mode on the toolbar) supporting Markdown, raw HTML, tables, Mermaid diagrams, KaTeX math, frontmatter, and adding new blocks at the end of the document.
+- Added a **Styling Suggestion Bar** (Bold, Italic, Strikethrough, Code, Link, Heading, Lists, Checklists, Alerts, Tables, Math, HTML Center) + **Workspace Image Picker** (replace existing `<img>` / Markdown images or insert new ones) and Notion-style **`/` Slash Commands**.
+- Changed default diff opening behavior to **`ViewColumn.Active`** (opens as a normal tab in the current editor group instead of splitting layout), configurable via `mdRenderedDiff.openLocation`.
+- Refined `editor/title` and `scm/resourceState/context` menu filtering so the inline diff icon appears strictly on Markdown files (`.md`, `.markdown`, `.mdx`).
+- Added an animated end-to-end Quick Start tour GIF (`media/demo-quickstart.gif`) in `README.md`.
+
 ## 0.5.0
 
 - Added **Preview Themes** switcher on the toolbar (and `mdRenderedDiff.previewTheme` setting): **VS Code** (`auto`), **GitHub** (`github`), and **Paper** (`paper` warm-paper editorial Serif theme).

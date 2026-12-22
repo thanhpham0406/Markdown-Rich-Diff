@@ -18,11 +18,13 @@ export interface WebviewRenderOptions {
   cspSource: string;
   mermaidScriptUri?: string;
   katexCssUri?: string;
+  currentMarkdown?: string;
   diff: RenderedDiffResult;
 }
 
 const ICONS = {
   toc: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>',
+  edit: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>',
   branch: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>',
   chevronDown: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>',
   filter: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>',
@@ -33,6 +35,22 @@ const ICONS = {
   refresh: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>',
   close: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
 };
+
+const SLASH_SUGGESTIONS = [
+  { cmd: '/h1', label: 'Heading 1', desc: '# Title', snippet: '# ' },
+  { cmd: '/h2', label: 'Heading 2', desc: '## Section', snippet: '## ' },
+  { cmd: '/h3', label: 'Heading 3', desc: '### Subsection', snippet: '### ' },
+  { cmd: '/alert-note', label: 'Note Alert', desc: '> [!NOTE]', snippet: '> [!NOTE]\n> ' },
+  { cmd: '/alert-tip', label: 'Tip Alert', desc: '> [!TIP]', snippet: '> [!TIP]\n> ' },
+  { cmd: '/alert-warning', label: 'Warning Alert', desc: '> [!WARNING]', snippet: '> [!WARNING]\n> ' },
+  { cmd: '/table', label: 'Table', desc: '2-column GFM table', snippet: '| Column A | Column B |\n| --- | --- |\n| Value 1 | Value 2 |' },
+  { cmd: '/checklist', label: 'Checklist', desc: '- [ ] Task', snippet: '- [ ] Task 1\n- [ ] Task 2' },
+  { cmd: '/code', label: 'Code Block', desc: 'Fenced code block', snippet: '```ts\n\n```' },
+  { cmd: '/mermaid', label: 'Mermaid Diagram', desc: 'flowchart LR', snippet: '```mermaid\nflowchart LR\n  A[Start] --> B[End]\n```' },
+  { cmd: '/math', label: 'Math Formula', desc: '$$ ... $$', snippet: '$$\nE = mc^2\n$$' },
+  { cmd: '/html-center', label: 'HTML Centered Block', desc: '<p align="center">', snippet: '<p align="center">\n  Centered content\n</p>' },
+  { cmd: '/image', label: 'Insert / Replace Image', desc: 'Pick image file...', action: 'pickImage' },
+];
 
 function escapeHtml(text: string): string {
   return text
@@ -63,10 +81,15 @@ function buildSideBySideHtml(diff: RenderedDiffResult, baseRefLabel: string): st
       const cardClass = isCardRow ? ' sbs-card-row' : '';
       const rowClass = `sbs-row sbs-${row.kind}${filterClass}${cardClass}`;
       const leftClass = `sbs-cell sbs-left${row.kind === 'removed' || row.kind === 'modified' ? ' sbs-del' : ''}${!row.leftHtml ? ' sbs-empty' : ''}`;
-      const rightClass = `sbs-cell sbs-right${row.kind === 'added' || row.kind === 'modified' ? ' sbs-ins' : ''}${!row.rightHtml ? ' sbs-empty' : ''}`;
+      const isRightEditable =
+        row.newSrcStart !== undefined && row.newSrcEnd !== undefined && Boolean(row.rightHtml);
+      const rightClass = `sbs-cell sbs-right${row.kind === 'added' || row.kind === 'modified' ? ' sbs-ins' : ''}${!row.rightHtml ? ' sbs-empty' : ''}${isRightEditable ? ' editable-block' : ''}`;
+      const rightSrcAttrs = isRightEditable
+        ? ` data-src-start="${row.newSrcStart}" data-src-end="${row.newSrcEnd}"`
+        : '';
       return `<div class="${rowClass}"${changeAttr}>
         <div class="${leftClass}">${row.leftHtml}</div>
-        <div class="${rightClass}">${row.rightHtml}</div>
+        <div class="${rightClass}"${rightSrcAttrs}>${row.rightHtml}</div>
       </div>`;
     })
     .join('\n');
@@ -108,8 +131,12 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
     cspSource,
     mermaidScriptUri,
     katexCssUri,
+    currentMarkdown = '',
     diff,
   } = options;
+  const currentMarkdownB64 = Buffer.from(currentMarkdown.replace(/\r\n/g, '\n'), 'utf8').toString(
+    'base64'
+  );
 
   const badgeText = !isGitRepo
     ? 'Not a Git repo'
@@ -794,6 +821,226 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
       background-color: var(--surface-hover);
     }
 
+    /* Direct inline block editing & styling suggestions */
+    .editable-block {
+      position: relative;
+      border-radius: 6px;
+      transition: box-shadow 0.14s ease, background-color 0.14s ease;
+    }
+
+    body.edit-mode .editable-block {
+      outline: 1px dashed rgba(56, 189, 248, 0.32);
+      outline-offset: 2px;
+      cursor: text;
+    }
+
+    .editable-block:hover {
+      box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.28);
+    }
+
+    body.edit-mode .editable-block:hover {
+      outline: 1.5px solid rgba(56, 189, 248, 0.72);
+    }
+
+    .block-edit-trigger {
+      position: absolute;
+      top: 5px;
+      right: 6px;
+      z-index: 12;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      font-size: 11px;
+      font-weight: 600;
+      font-family: var(--vscode-font-family, sans-serif);
+      line-height: 1.4;
+      color: var(--vscode-editor-foreground);
+      background: var(--vscode-editor-background);
+      border: 1px solid var(--border-strong);
+      border-radius: 5px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+      opacity: 0;
+      pointer-events: none;
+      cursor: pointer;
+      transition: opacity 0.12s ease, border-color 0.12s ease;
+    }
+
+    .editable-block:hover > .block-edit-trigger,
+    body.edit-mode .editable-block > .block-edit-trigger {
+      opacity: 0.92;
+      pointer-events: auto;
+    }
+
+    .block-edit-trigger:hover {
+      opacity: 1 !important;
+      border-color: var(--active-outline);
+    }
+
+    .block-editor {
+      position: relative;
+      margin: 8px 0;
+      border: 1.5px solid var(--active-outline);
+      border-radius: 9px;
+      background: var(--vscode-editor-background);
+      color: var(--vscode-editor-foreground);
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+      font-family: var(--vscode-font-family, sans-serif);
+      overflow: visible;
+    }
+
+    .editor-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px;
+      padding: 6px 8px;
+      background: var(--surface-1);
+      border-bottom: 1px solid var(--border-subtle);
+      border-radius: 8px 8px 0 0;
+    }
+
+    .editor-toolbar-sep {
+      width: 1px;
+      height: 16px;
+      background: var(--border-subtle);
+      margin: 0 3px;
+    }
+
+    .fmt-btn {
+      appearance: none;
+      background: transparent;
+      color: inherit;
+      border: 1px solid transparent;
+      border-radius: 5px;
+      padding: 3px 7px;
+      font-size: 11.5px;
+      font-weight: 500;
+      font-family: inherit;
+      cursor: pointer;
+      line-height: 1.3;
+    }
+
+    .fmt-btn:hover {
+      background: var(--surface-hover);
+      border-color: var(--border-subtle);
+    }
+
+    .fmt-btn-accent {
+      background: rgba(56, 189, 248, 0.12);
+      border-color: rgba(56, 189, 248, 0.3);
+      color: #38bdf8;
+    }
+
+    body.vscode-light .fmt-btn-accent,
+    body[data-preview-theme="paper"] .fmt-btn-accent {
+      color: #0969da;
+    }
+
+    .editor-textarea {
+      display: block;
+      width: 100%;
+      min-height: 76px;
+      padding: 11px 13px;
+      border: none;
+      outline: none;
+      resize: vertical;
+      background: transparent;
+      color: inherit;
+      font-family: var(--vscode-editor-font-family, monospace);
+      font-size: 13px;
+      line-height: 1.6;
+      tab-size: 2;
+    }
+
+    .editor-footer {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      border-top: 1px solid var(--border-subtle);
+      background: var(--surface-1);
+      border-radius: 0 0 8px 8px;
+    }
+
+    .editor-hint {
+      font-size: 11px;
+      opacity: 0.65;
+    }
+
+    .editor-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .editor-btn-save {
+      background: var(--accent-bg) !important;
+      color: var(--accent-fg) !important;
+      border-color: transparent !important;
+      font-weight: 600;
+    }
+
+    .slash-menu {
+      position: absolute;
+      left: 12px;
+      top: calc(100% + 4px);
+      z-index: 250;
+      width: 280px;
+      max-height: 240px;
+      overflow-y: auto;
+      background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+      color: var(--vscode-editor-foreground);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.38);
+      padding: 4px;
+    }
+
+    .slash-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 9px;
+      border-radius: 5px;
+      cursor: pointer;
+      font-size: 12px;
+    }
+
+    .slash-item:hover,
+    .slash-item.active {
+      background: var(--surface-hover);
+    }
+
+    .slash-item-label {
+      font-weight: 600;
+    }
+
+    .slash-item-desc {
+      font-size: 11px;
+      opacity: 0.65;
+    }
+
+    .add-block-bar {
+      display: flex;
+      justify-content: center;
+      margin: 22px 0 8px;
+    }
+
+    .add-block-btn {
+      font-size: 12px;
+      opacity: 0.72;
+      border-style: dashed !important;
+      padding: 5px 14px !important;
+    }
+
+    .add-block-btn:hover {
+      opacity: 1;
+    }
+
     /* Highlight.js tokens */
     .hljs-keyword, .hljs-selector-tag, .hljs-title.function_ { color: #c678dd; }
     .hljs-string, .hljs-attr, .hljs-addition { color: #98c379; }
@@ -1321,6 +1568,7 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
       <span class="${badgeClass}">${escapeHtml(badgeText)}</span>
     </div>
     <div class="toolbar-right">
+      <button id="btn-edit-mode" title="Toggle Edit Mode (or double-click any Working Tree block)">${ICONS.edit}<span>Edit</span></button>
       <select id="select-theme" class="theme-select" title="Preview reading theme" aria-label="Preview reading theme">
         <option value="auto"${previewTheme === 'auto' ? ' selected' : ''}>Theme: VS Code</option>
         <option value="github"${previewTheme === 'github' ? ' selected' : ''}>Theme: GitHub</option>
@@ -1348,9 +1596,15 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
     <main class="content markdown-body">
       <div id="view-inline" class="inline-view${mode === 'inline' ? '' : ' hidden'}">
         ${diff.inlineHtml}
+        <div class="add-block-bar">
+          <button type="button" class="add-block-btn" data-add-block>+ Add block to end of document</button>
+        </div>
       </div>
       <div id="view-sbs" class="sbs-view${mode === 'side-by-side' ? '' : ' hidden'}">
         ${sideBySideHtml}
+        <div class="add-block-bar">
+          <button type="button" class="add-block-btn" data-add-block>+ Add block to end of document</button>
+        </div>
       </div>
     </main>
   </div>
@@ -1386,7 +1640,12 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
       const btnToc = document.getElementById('btn-toc');
       const tocSidebar = document.getElementById('toc-sidebar');
       const btnRef = document.getElementById('btn-ref');
+      const btnEditMode = document.getElementById('btn-edit-mode');
       const selectTheme = document.getElementById('select-theme');
+      const rawMarkdownB64 = ${JSON.stringify(currentMarkdownB64)};
+      let editMode = false;
+      let activeEditor = null;
+      const pendingImageRequests = new Map();
       const btnOnlyChanges = document.getElementById('btn-only-changes');
       const btnInline = document.getElementById('btn-inline');
       const btnSbs = document.getElementById('btn-sbs');
@@ -1628,11 +1887,372 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
       });
 
       document.querySelectorAll('.markdown-body img').forEach((img) => {
-        img.addEventListener('click', () => {
+        img.addEventListener('click', (e) => {
+          if (editMode) {
+            e.preventDefault();
+            e.stopPropagation();
+            const block = img.closest('.editable-block');
+            if (block) {
+              openBlockEditor(block);
+            }
+            return;
+          }
           const title = img.getAttribute('alt') || 'Image Preview';
           openZoomModal(title, img.outerHTML, true);
         });
       });
+
+      const currentSourceLines = decodeBase64Utf8(rawMarkdownB64).split('\\n');
+
+      const SLASH_SUGGESTIONS = ${JSON.stringify(SLASH_SUGGESTIONS)};
+
+      function autoResizeTextarea(ta) {
+        ta.style.height = 'auto';
+        ta.style.height = Math.max(78, Math.min(460, ta.scrollHeight + 4)) + 'px';
+      }
+
+      function wrapSelection(ta, before, after, placeholder) {
+        const start = ta.selectionStart;
+        const end = ta.selectionEnd;
+        const selected = ta.value.slice(start, end) || placeholder;
+        const replacement = before + selected + after;
+        ta.setRangeText(replacement, start, end, 'select');
+        ta.focus();
+        autoResizeTextarea(ta);
+      }
+
+      function insertAtLineStart(ta, prefix) {
+        const start = ta.selectionStart;
+        const lineStart = ta.value.lastIndexOf('\\n', start - 1) + 1;
+        ta.setRangeText(prefix, lineStart, lineStart, 'end');
+        ta.focus();
+        autoResizeTextarea(ta);
+      }
+
+      function applyPickedImageToTextarea(ta, relPath, fileName) {
+        const val = ta.value;
+        // If block already contains an HTML <img src="...">, replace its src directly
+        if (/<img\\b[^>]*\\bsrc\\s*=\\s*["'][^"']*["']/i.test(val)) {
+          ta.value = val.replace(
+            /(<img\\b[^>]*?\\bsrc\\s*=\\s*)(["'])[^"']*\\2/i,
+            '$1$2' + relPath + '$2'
+          );
+          autoResizeTextarea(ta);
+          ta.focus();
+          return;
+        }
+        // If block already contains a Markdown image ![alt](src), replace its src directly
+        if (/!\\[[^\\]]*\\]\\([^)]+\\)/.test(val)) {
+          ta.value = val.replace(/(!\\[[^\\]]*\\]\\()[^)]+(\\))/, '$1' + relPath + '$2');
+          autoResizeTextarea(ta);
+          ta.focus();
+          return;
+        }
+        // Otherwise insert a new Markdown image at cursor
+        const start = ta.selectionStart;
+        const end = ta.selectionEnd;
+        const snippet = '![' + (fileName || 'image') + '](' + relPath + ')';
+        ta.setRangeText(snippet, start, end, 'end');
+        autoResizeTextarea(ta);
+        ta.focus();
+      }
+
+      window.addEventListener('message', (event) => {
+        const msg = event.data;
+        if (msg && msg.type === 'imagePicked' && msg.requestId) {
+          const cb = pendingImageRequests.get(msg.requestId);
+          if (cb) {
+            pendingImageRequests.delete(msg.requestId);
+            cb(msg.relativePath, msg.fileName);
+          }
+        }
+      });
+
+      function requestImagePick(onPicked) {
+        const requestId = 'img-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
+        pendingImageRequests.set(requestId, onPicked);
+        vscode.postMessage({ type: 'pickImage', requestId });
+      }
+
+      function closeActiveEditor() {
+        if (!activeEditor) {
+          return;
+        }
+        activeEditor.editorEl.remove();
+        if (activeEditor.blockEl) {
+          activeEditor.blockEl.classList.remove('hidden');
+        }
+        activeEditor = null;
+      }
+
+      function openBlockEditor(blockEl, customRange) {
+        closeActiveEditor();
+
+        const startLine = customRange
+          ? customRange.startLine
+          : Number(blockEl.getAttribute('data-src-start'));
+        const endLine = customRange
+          ? customRange.endLine
+          : Number(blockEl.getAttribute('data-src-end'));
+
+        if (Number.isNaN(startLine) || Number.isNaN(endLine)) {
+          return;
+        }
+
+        const initialText = customRange
+          ? ''
+          : currentSourceLines.slice(startLine, endLine).join('\\n');
+
+        const editorEl = document.createElement('div');
+        editorEl.className = 'block-editor';
+
+        editorEl.innerHTML =
+          '<div class="editor-toolbar">' +
+            '<button type="button" class="fmt-btn" data-fmt="bold" title="Bold (Cmd/Ctrl+B)"><strong>B</strong></button>' +
+            '<button type="button" class="fmt-btn" data-fmt="italic" title="Italic (Cmd/Ctrl+I)"><em>I</em></button>' +
+            '<button type="button" class="fmt-btn" data-fmt="strike" title="Strikethrough"><s>S</s></button>' +
+            '<button type="button" class="fmt-btn" data-fmt="code" title="Inline code">&lt;/&gt;</button>' +
+            '<button type="button" class="fmt-btn" data-fmt="link" title="Link (Cmd/Ctrl+K)">Link</button>' +
+            '<span class="editor-toolbar-sep"></span>' +
+            '<button type="button" class="fmt-btn" data-fmt="h2" title="Heading 2">H2</button>' +
+            '<button type="button" class="fmt-btn" data-fmt="list" title="Bullet list">• List</button>' +
+            '<button type="button" class="fmt-btn" data-fmt="task" title="Checklist">☑ Task</button>' +
+            '<button type="button" class="fmt-btn" data-fmt="alert" title="GitHub Note Alert">Alert</button>' +
+            '<button type="button" class="fmt-btn" data-fmt="table" title="Insert table">Table</button>' +
+            '<button type="button" class="fmt-btn" data-fmt="math" title="KaTeX Math">Math</button>' +
+            '<button type="button" class="fmt-btn" data-fmt="html-center" title="HTML Centered block">HTML Center</button>' +
+            '<span class="editor-toolbar-sep"></span>' +
+            '<button type="button" class="fmt-btn fmt-btn-accent" data-fmt="image" title="Insert or replace image from workspace">🖼 Image</button>' +
+          '</div>' +
+          '<textarea class="editor-textarea" spellcheck="false" placeholder="Write Markdown or HTML... Type / on a new line for styling suggestions"></textarea>' +
+          '<div class="slash-menu hidden"></div>' +
+          '<div class="editor-footer">' +
+            '<span class="editor-hint">Cmd/Ctrl+Enter Save · Esc Cancel · Type <code>/</code> for styling suggestions</span>' +
+            '<div class="editor-actions">' +
+              '<button type="button" data-editor-cancel>Cancel</button>' +
+              '<button type="button" class="editor-btn-save" data-editor-save>Save</button>' +
+            '</div>' +
+          '</div>';
+
+        const ta = editorEl.querySelector('.editor-textarea');
+        const slashMenu = editorEl.querySelector('.slash-menu');
+        ta.value = initialText;
+
+        if (blockEl) {
+          blockEl.classList.add('hidden');
+          blockEl.insertAdjacentElement('afterend', editorEl);
+        } else {
+          const targetContainer = getActiveContainer();
+          const addBar = targetContainer.querySelector('.add-block-bar');
+          if (addBar) {
+            addBar.insertAdjacentElement('beforebegin', editorEl);
+          } else {
+            targetContainer.appendChild(editorEl);
+          }
+        }
+
+        activeEditor = { blockEl, editorEl, startLine, endLine };
+        autoResizeTextarea(ta);
+        ta.focus();
+        ta.setSelectionRange(ta.value.length, ta.value.length);
+
+        let slashMatches = [];
+        let slashActiveIdx = 0;
+
+        function hideSlashMenu() {
+          slashMenu.classList.add('hidden');
+          slashMatches = [];
+        }
+
+        function applySlashItem(item) {
+          const cursor = ta.selectionStart;
+          const lineStart = ta.value.lastIndexOf('\\n', cursor - 1) + 1;
+          ta.setRangeText('', lineStart, cursor, 'end');
+          hideSlashMenu();
+          if (item.action === 'pickImage') {
+            requestImagePick((relPath, fileName) => applyPickedImageToTextarea(ta, relPath, fileName));
+            return;
+          }
+          ta.setRangeText(item.snippet, ta.selectionStart, ta.selectionEnd, 'end');
+          autoResizeTextarea(ta);
+          ta.focus();
+        }
+
+        function updateSlashMenu() {
+          const cursor = ta.selectionStart;
+          const lineStart = ta.value.lastIndexOf('\\n', cursor - 1) + 1;
+          const linePrefix = ta.value.slice(lineStart, cursor);
+          if (!/^\\/[a-z0-9-]*$/i.test(linePrefix)) {
+            hideSlashMenu();
+            return;
+          }
+          const query = linePrefix.toLowerCase();
+          slashMatches = SLASH_SUGGESTIONS.filter(
+            (s) => s.cmd.startsWith(query) || s.label.toLowerCase().includes(query.slice(1))
+          );
+          if (slashMatches.length === 0) {
+            hideSlashMenu();
+            return;
+          }
+          slashActiveIdx = 0;
+          renderSlashMenu();
+        }
+
+        function renderSlashMenu() {
+          slashMenu.innerHTML = slashMatches
+            .map(
+              (item, idx) =>
+                '<div class="slash-item' +
+                (idx === slashActiveIdx ? ' active' : '') +
+                '" data-slash-idx="' +
+                idx +
+                '"><span class="slash-item-label">' +
+                item.cmd +
+                ' · ' +
+                item.label +
+                '</span><span class="slash-item-desc">' +
+                item.desc +
+                '</span></div>'
+            )
+            .join('');
+          slashMenu.classList.remove('hidden');
+          slashMenu.querySelectorAll('.slash-item').forEach((el) => {
+            el.addEventListener('mousedown', (e) => {
+              e.preventDefault();
+              const idx = Number(el.getAttribute('data-slash-idx'));
+              if (slashMatches[idx]) {
+                applySlashItem(slashMatches[idx]);
+              }
+            });
+          });
+        }
+
+        function saveEdit() {
+          const newText = customRange ? '\\n' + ta.value : ta.value;
+          vscode.postMessage({
+            type: 'applyBlockEdit',
+            startLine,
+            endLine,
+            newText,
+          });
+          closeActiveEditor();
+        }
+
+        ta.addEventListener('input', () => {
+          autoResizeTextarea(ta);
+          updateSlashMenu();
+        });
+
+        ta.addEventListener('keydown', (e) => {
+          if (!slashMenu.classList.contains('hidden')) {
+            if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              slashActiveIdx = (slashActiveIdx + 1) % slashMatches.length;
+              renderSlashMenu();
+              return;
+            }
+            if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              slashActiveIdx = (slashActiveIdx - 1 + slashMatches.length) % slashMatches.length;
+              renderSlashMenu();
+              return;
+            }
+            if (e.key === 'Enter' || e.key === 'Tab') {
+              e.preventDefault();
+              if (slashMatches[slashActiveIdx]) {
+                applySlashItem(slashMatches[slashActiveIdx]);
+              }
+              return;
+            }
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              hideSlashMenu();
+              return;
+            }
+          }
+
+          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+            e.preventDefault();
+            saveEdit();
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            closeActiveEditor();
+          } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
+            e.preventDefault();
+            wrapSelection(ta, '**', '**', 'bold text');
+          } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'i') {
+            e.preventDefault();
+            wrapSelection(ta, '*', '*', 'italic text');
+          } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+            e.preventDefault();
+            wrapSelection(ta, '[', '](https://)', 'link text');
+          }
+        });
+
+        editorEl.querySelectorAll('[data-fmt]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const fmt = btn.getAttribute('data-fmt');
+            if (fmt === 'bold') wrapSelection(ta, '**', '**', 'bold text');
+            else if (fmt === 'italic') wrapSelection(ta, '*', '*', 'italic text');
+            else if (fmt === 'strike') wrapSelection(ta, '~~', '~~', 'strikethrough');
+            else if (fmt === 'code') wrapSelection(ta, String.fromCharCode(96), String.fromCharCode(96), 'code');
+            else if (fmt === 'link') wrapSelection(ta, '[', '](https://)', 'link text');
+            else if (fmt === 'h2') insertAtLineStart(ta, '## ');
+            else if (fmt === 'list') insertAtLineStart(ta, '- ');
+            else if (fmt === 'task') insertAtLineStart(ta, '- [ ] ');
+            else if (fmt === 'alert') insertAtLineStart(ta, '> [!NOTE]\\n> ');
+            else if (fmt === 'table') {
+              wrapSelection(ta, '', '\\n| Column A | Column B |\\n| --- | --- |\\n| Value 1 | Value 2 |', '');
+            } else if (fmt === 'math') {
+              wrapSelection(ta, '$$\\n', '\\n$$', 'E = mc^2');
+            } else if (fmt === 'html-center') {
+              wrapSelection(ta, '<p align="center">\\n  ', '\\n</p>', 'Centered content');
+            } else if (fmt === 'image') {
+              requestImagePick((relPath, fileName) => applyPickedImageToTextarea(ta, relPath, fileName));
+            }
+          });
+        });
+
+        editorEl.querySelector('[data-editor-cancel]').addEventListener('click', closeActiveEditor);
+        editorEl.querySelector('[data-editor-save]').addEventListener('click', saveEdit);
+      }
+
+      // Attach hover Edit button and double-click handler to every Working Tree editable block
+      document.querySelectorAll('.editable-block[data-src-start][data-src-end]').forEach((block) => {
+        const trigger = document.createElement('button');
+        trigger.type = 'button';
+        trigger.className = 'block-edit-trigger';
+        trigger.title = 'Edit this block directly (Markdown / HTML / Image)';
+        trigger.textContent = 'Edit';
+        trigger.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          openBlockEditor(block);
+        });
+        block.appendChild(trigger);
+
+        block.addEventListener('dblclick', (e) => {
+          if (e.target && e.target.closest('button, a, .block-editor')) {
+            return;
+          }
+          openBlockEditor(block);
+        });
+      });
+
+      document.querySelectorAll('[data-add-block]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const endLine = currentSourceLines.length;
+          openBlockEditor(null, { startLine: endLine, endLine });
+        });
+      });
+
+      if (btnEditMode) {
+        btnEditMode.addEventListener('click', () => {
+          editMode = !editMode;
+          document.body.classList.toggle('edit-mode', editMode);
+          btnEditMode.classList.toggle('active', editMode);
+        });
+      }
 
       function getActiveContainer() {
         return currentMode === 'inline' ? viewInline : viewSbs;

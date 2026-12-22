@@ -66,6 +66,15 @@ Reviewing Markdown changes in raw Git diff is noisy—especially when reviewing 
 - **Only changes filter:** Hide unchanged paragraphs, tables, and lists with one click while keeping relevant section headings for context.
 - **Auto-refresh:** Watches both editor buffers and disk changes, updating automatically when an AI coding assistant edits a `.md` file.
 
+### Direct Editing & Styling Suggestions
+- **Edit directly in the preview:** Hover any block in the Working Tree pane (or double-click / toggle **Edit** on the toolbar) to edit Markdown, raw HTML, tables, Mermaid, KaTeX, or frontmatter in place.
+- **Styling Suggestion Bar & `/` Slash Commands:** One-click Bold, Italic, Link, Alerts, Tables, Math, HTML Center, and **Image Picker** (replace existing images or insert new ones from your workspace). Type `/` on a new line for Notion-style styling autocomplete.
+
+### Preview Themes, KaTeX Math & GitHub Alerts (100% Offline)
+- **3 Built-in Preview Themes:** Switch anytime on the toolbar between **VS Code**, **GitHub**, and **Paper** (warm editorial background with Serif typography).
+- **Offline KaTeX Math:** Renders inline (`$x + 12$`) and display (`$$...$$`) LaTeX equations with bundled KaTeX assets.
+- **GitHub Alerts & Raw HTML:** Styled `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]` callouts, safe raw HTML rendering, and true Old vs New image comparison loaded directly from Git.
+
 ### Complete Markdown & Git Support
 - **Flexible Git base ref:** Click the ref selector in the toolbar to compare against `HEAD`, `Staged (Index)`, any local branch, or the last 20 commits.
 - **Rich Markdown rendering:** GFM tables (`<thead>`/`<tbody>`), nested lists, task lists (`- [x]`), syntax highlighting (`highlight.js`), local images, and structured YAML frontmatter diffs.
@@ -74,9 +83,13 @@ Reviewing Markdown changes in raw Git diff is noisy—especially when reviewing 
 
 ## Quick Start
 
+<p align="center">
+  <img src="media/demo-quickstart.gif" alt="Quick Start: Open Rendered Diff, switch themes, and edit directly" width="90%" />
+</p>
+
 1. Open any `.md` file inside a Git repository.
 2. Click the **Open Rendered Diff** (`$(diff)`) button in the top-right editor title bar—or press **`Cmd+Alt+D`** (macOS) / **`Ctrl+Alt+D`** (Windows/Linux).
-3. You can also right-click any `.md` file in the **Explorer** or **Source Control** panel and choose **Open Rendered Diff**.
+3. You can also right-click any `.md` file in the **Explorer** or **Source Control → Changes** panel and choose **Open Rendered Diff**.
 
 ---
 
@@ -106,6 +119,8 @@ Reviewing Markdown changes in raw Git diff is noisy—especially when reviewing 
 | `mdRenderedDiff.defaultShowToc` | `boolean` | `false` | Open the TOC sidebar automatically |
 | `mdRenderedDiff.defaultOnlyChanges` | `boolean` | `false` | Start with unchanged blocks hidden |
 | `mdRenderedDiff.defaultMermaidView` | `"both" \| "diagram" \| "code"` | `"both"` | Default view for modified Mermaid diagrams |
+| `mdRenderedDiff.previewTheme` | `"auto" \| "github" \| "paper"` | `"auto"` | Preview reading theme (`VS Code`, `GitHub`, or editorial `Paper`) |
+| `mdRenderedDiff.openLocation` | `"active" \| "beside"` | `"active"` | Open in the current editor tab group or split beside |
 | `mdRenderedDiff.autoRefresh` | `boolean` | `true` | Auto-refresh when the file changes in editor or on disk |
 
 ---
