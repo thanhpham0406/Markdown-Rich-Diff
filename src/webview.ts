@@ -1,5 +1,6 @@
 import * as crypto from 'crypto';
 import { RenderedDiffResult } from './markdownDiff';
+import { FileReviewState } from './reviewComments';
 
 export type ViewMode = 'inline' | 'side-by-side';
 export type PreviewTheme = 'auto' | 'github' | 'paper';
@@ -15,16 +16,22 @@ export interface WebviewRenderOptions {
   previewTheme: PreviewTheme;
   onlyChanges: boolean;
   tocOpen: boolean;
+  reviewOpen?: boolean;
   cspSource: string;
   mermaidScriptUri?: string;
   katexCssUri?: string;
+  baseMarkdown?: string;
   currentMarkdown?: string;
+  reviewState?: FileReviewState;
   diff: RenderedDiffResult;
 }
 
 const ICONS = {
   toc: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>',
   edit: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>',
+  comment: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+  sparkle: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15z"/></svg>',
+  copy: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
   branch: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>',
   chevronDown: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>',
   filter: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>',
@@ -79,7 +86,7 @@ function buildSideBySideHtml(diff: RenderedDiffResult, baseRefLabel: string): st
         row.leftHtml.includes('md-frontmatter') ||
         row.rightHtml.includes('md-frontmatter');
       const cardClass = isCardRow ? ' sbs-card-row' : '';
-      const rowClass = `sbs-row sbs-${row.kind}${filterClass}${cardClass}`;
+      const rowClass = `sbs-row sbs-${row.kind}${filterClass}${cardClass} reviewable-block`;
       const leftClass = `sbs-cell sbs-left${row.kind === 'removed' || row.kind === 'modified' ? ' sbs-del' : ''}${!row.leftHtml ? ' sbs-empty' : ''}`;
       const isRightEditable =
         row.newSrcStart !== undefined && row.newSrcEnd !== undefined && Boolean(row.rightHtml);
@@ -87,7 +94,19 @@ function buildSideBySideHtml(diff: RenderedDiffResult, baseRefLabel: string): st
       const rightSrcAttrs = isRightEditable
         ? ` data-src-start="${row.newSrcStart}" data-src-end="${row.newSrcEnd}"`
         : '';
-      return `<div class="${rowClass}"${changeAttr}>
+      const rowOldAttrs =
+        row.oldSrcStart !== undefined && row.oldSrcEnd !== undefined
+          ? ` data-old-start="${row.oldSrcStart}" data-old-end="${row.oldSrcEnd}"`
+          : '';
+      const rowNewAttrs =
+        row.newSrcStart !== undefined && row.newSrcEnd !== undefined
+          ? ` data-src-start="${row.newSrcStart}" data-src-end="${row.newSrcEnd}"`
+          : '';
+      const rowMetaAttrs =
+        ` data-diff-kind="${row.kind}"` +
+        (row.blockTag ? ` data-block-tag="${escapeHtml(row.blockTag)}"` : '') +
+        (row.headingText ? ` data-heading="${escapeHtml(row.headingText)}"` : '');
+      return `<div class="${rowClass}"${changeAttr}${rowNewAttrs}${rowOldAttrs}${rowMetaAttrs}>
         <div class="${leftClass}">${row.leftHtml}</div>
         <div class="${rightClass}"${rightSrcAttrs}>${row.rightHtml}</div>
       </div>`;
@@ -128,15 +147,23 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
     previewTheme,
     onlyChanges,
     tocOpen,
+    reviewOpen = false,
     cspSource,
     mermaidScriptUri,
     katexCssUri,
+    baseMarkdown = '',
     currentMarkdown = '',
+    reviewState = { comments: [], generalNote: '' },
     diff,
   } = options;
+  const baseMarkdownB64 = Buffer.from(baseMarkdown.replace(/\r\n/g, '\n'), 'utf8').toString(
+    'base64'
+  );
   const currentMarkdownB64 = Buffer.from(currentMarkdown.replace(/\r\n/g, '\n'), 'utf8').toString(
     'base64'
   );
+  const unresolvedReviewCount = reviewState.comments.filter((c) => !c.resolved).length;
+  const initialReviewStateJson = JSON.stringify(reviewState).replace(/</g, '\\u003c');
 
   const badgeText = !isGitRepo
     ? 'Not a Git repo'
@@ -839,39 +866,544 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
       outline: 1.5px solid rgba(56, 189, 248, 0.72);
     }
 
-    .block-edit-trigger {
+    .reviewable-block {
+      position: relative;
+    }
+
+    .block-actions {
       position: absolute;
       top: 5px;
       right: 6px;
-      z-index: 12;
+      z-index: 14;
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 2px;
+      background: var(--vscode-editor-background);
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.12s ease;
+    }
+
+    .reviewable-block:hover > .block-actions,
+    .reviewable-block:focus-within > .block-actions,
+    body.edit-mode .reviewable-block > .block-actions {
+      opacity: 0.96;
+      pointer-events: auto;
+    }
+
+    .block-action-btn {
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      padding: 2px 8px;
+      padding: 2px 7px;
       font-size: 11px;
       font-weight: 600;
       font-family: var(--vscode-font-family, sans-serif);
       line-height: 1.4;
       color: var(--vscode-editor-foreground);
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: 4px;
+      cursor: pointer;
+      transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+    }
+
+    .block-action-btn:hover {
+      background: var(--surface-hover);
+      border-color: var(--border);
+    }
+
+    .block-action-btn.explain-btn {
+      color: #a78bfa;
+    }
+
+    .block-action-btn.explain-btn:hover {
+      background: rgba(167, 139, 250, 0.14);
+      border-color: rgba(167, 139, 250, 0.45);
+    }
+
+    .block-action-btn.comment-btn.has-comments {
+      color: #38bdf8;
+    }
+
+    /* Insert-between-blocks hover divider */
+    .block-insert-zone {
+      position: relative;
+      height: 12px;
+      margin: -4px 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 9;
+      opacity: 0;
+      transition: opacity 0.14s ease;
+    }
+
+    .block-insert-zone::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 50%;
+      height: 1.5px;
+      background: rgba(56, 189, 248, 0.55);
+      transform: translateY(-50%);
+      pointer-events: none;
+    }
+
+    .block-insert-zone:hover,
+    .block-insert-zone:focus-within {
+      opacity: 1;
+    }
+
+    body.edit-mode .block-insert-zone {
+      opacity: 0.42;
+    }
+
+    body.edit-mode .block-insert-zone:hover {
+      opacity: 1;
+    }
+
+    body.only-changes .diff-equal + .block-insert-zone {
+      display: none;
+    }
+
+    .block-insert-btn {
+      position: relative;
+      z-index: 1;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 9px;
+      font-size: 11px;
+      font-weight: 600;
+      font-family: var(--vscode-font-family, sans-serif);
+      line-height: 1.45;
+      color: #38bdf8;
       background: var(--vscode-editor-background);
+      border: 1px solid rgba(56, 189, 248, 0.65);
+      border-radius: 999px;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+      cursor: pointer;
+      transition: background 0.12s ease, color 0.12s ease, transform 0.12s ease;
+    }
+
+    .block-insert-btn:hover {
+      background: rgba(56, 189, 248, 0.16);
+      transform: scale(1.03);
+    }
+
+    .sbs-body > .block-insert-zone {
+      height: 14px;
+      margin: -6px 10px;
+    }
+
+    .review-count-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 17px;
+      height: 17px;
+      padding: 0 5px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      background: rgba(56, 189, 248, 0.22);
+      color: #38bdf8;
+      line-height: 1;
+    }
+
+    .review-count-badge.empty {
+      display: none;
+    }
+
+    /* Inline PR-style Comment Stack & Composer */
+    .pr-comment-stack,
+    .ai-explain-slot {
+      grid-column: 1 / -1;
+      margin: 8px 0 4px;
+      font-family: var(--vscode-font-family, sans-serif);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    .sbs-row > .pr-comment-stack,
+    .sbs-row > .ai-explain-slot {
+      margin: 6px 10px 8px;
+    }
+
+    .pr-comment-card {
+      border: 1px solid var(--border-strong);
+      border-left: 3px solid #38bdf8;
+      border-radius: 7px;
+      background: var(--surface-subtle);
+      color: var(--vscode-editor-foreground);
+      margin-bottom: 6px;
+      overflow: hidden;
+    }
+
+    .pr-comment-card.resolved {
+      opacity: 0.68;
+      border-left-color: #22c55e;
+    }
+
+    .pr-comment-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 10px;
+      background: var(--surface-hover);
+      border-bottom: 1px solid var(--border);
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .pr-comment-meta {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 600;
+    }
+
+    .pr-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+
+    .pr-pill-modified { background: rgba(245, 158, 11, 0.18); color: #f59e0b; }
+    .pr-pill-added { background: rgba(34, 197, 94, 0.18); color: #22c55e; }
+    .pr-pill-removed { background: rgba(239, 68, 68, 0.18); color: #ef4444; }
+    .pr-pill-equal { background: rgba(148, 163, 184, 0.18); color: var(--muted); }
+    .pr-pill-resolved { background: rgba(34, 197, 94, 0.18); color: #22c55e; }
+
+    .pr-comment-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .pr-mini-btn {
+      padding: 2px 6px;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--muted);
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+
+    .pr-mini-btn:hover {
+      color: var(--vscode-editor-foreground);
+      background: var(--surface-subtle);
+      border-color: var(--border);
+    }
+
+    .pr-mini-btn.danger:hover {
+      color: #ef4444;
+      border-color: rgba(239, 68, 68, 0.4);
+    }
+
+    .pr-comment-body {
+      padding: 8px 11px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .pr-comment-composer {
+      border: 1.5px solid #38bdf8;
+      border-radius: 7px;
+      background: var(--vscode-editor-background);
+      padding: 8px 10px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+    }
+
+    .pr-comment-textarea {
+      width: 100%;
+      min-height: 64px;
+      resize: vertical;
+      padding: 7px 9px;
+      font-family: var(--vscode-font-family, sans-serif);
+      font-size: 13px;
+      line-height: 1.45;
+      color: var(--vscode-input-foreground, var(--vscode-editor-foreground));
+      background: var(--vscode-input-background, var(--surface-subtle));
       border: 1px solid var(--border-strong);
       border-radius: 5px;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
-      opacity: 0;
-      pointer-events: none;
+      outline: none;
+      box-sizing: border-box;
+    }
+
+    .pr-comment-textarea:focus {
+      border-color: #38bdf8;
+    }
+
+    .pr-composer-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 6px;
+    }
+
+    .pr-composer-hint {
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .pr-composer-btns {
+      display: inline-flex;
+      gap: 6px;
+    }
+
+    .pr-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      border-radius: 5px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-subtle);
+      color: var(--vscode-editor-foreground);
       cursor: pointer;
-      transition: opacity 0.12s ease, border-color 0.12s ease;
     }
 
-    .editable-block:hover > .block-edit-trigger,
-    body.edit-mode .editable-block > .block-edit-trigger {
-      opacity: 0.92;
-      pointer-events: auto;
+    .pr-btn:hover {
+      background: var(--surface-hover);
     }
 
-    .block-edit-trigger:hover {
-      opacity: 1 !important;
-      border-color: var(--active-outline);
+    .pr-btn-primary {
+      background: var(--vscode-button-background, #0284c7);
+      color: var(--vscode-button-foreground, #ffffff);
+      border-color: transparent;
+    }
+
+    .pr-btn-primary:hover {
+      background: var(--vscode-button-hoverBackground, #0369a1);
+    }
+
+    /* Inline AI Explain Card */
+    .ai-explain-card {
+      border: 1px solid rgba(167, 139, 250, 0.45);
+      border-left: 3px solid #a78bfa;
+      border-radius: 7px;
+      background: rgba(167, 139, 250, 0.06);
+      color: var(--vscode-editor-foreground);
+      overflow: hidden;
+    }
+
+    .ai-explain-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 10px;
+      background: rgba(167, 139, 250, 0.11);
+      border-bottom: 1px solid rgba(167, 139, 250, 0.25);
+      font-size: 11px;
+      font-weight: 600;
+      color: #c4b5fd;
+    }
+
+    body[data-preview-theme="paper"] .ai-explain-header,
+    body.vscode-light .ai-explain-header {
+      color: #6d28d9;
+    }
+
+    .ai-explain-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .ai-explain-provider {
+      font-weight: 500;
+      opacity: 0.8;
+    }
+
+    .ai-explain-body {
+      padding: 9px 12px;
+      font-size: 13px;
+      line-height: 1.55;
+    }
+
+    .ai-explain-body ul {
+      margin: 4px 0;
+      padding-left: 18px;
+    }
+
+    .ai-explain-body li {
+      margin: 3px 0;
+    }
+
+    .ai-explain-body p {
+      margin: 4px 0;
+    }
+
+    .ai-explain-body code {
+      padding: 1px 4px;
+      border-radius: 3px;
+      background: var(--surface-hover);
+      font-size: 12px;
+    }
+
+    .ai-explain-error {
+      color: #f87171;
+    }
+
+    .ai-explain-loading {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--muted);
+      font-style: italic;
+    }
+
+    /* Right PR Review Drawer */
+    .review-sidebar {
+      width: 310px;
+      flex: 0 0 310px;
+      border-left: 1px solid var(--border);
+      background: var(--vscode-sideBar-background, var(--surface-subtle));
+      position: sticky;
+      top: var(--toolbar-h);
+      height: calc(100vh - var(--toolbar-h));
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      font-family: var(--vscode-font-family, sans-serif);
+    }
+
+    .review-sidebar.hidden {
+      display: none;
+    }
+
+    .review-sidebar-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+    }
+
+    .review-sidebar-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .review-note-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 4px;
+      display: block;
+    }
+
+    .review-list-empty {
+      padding: 16px 10px;
+      text-align: center;
+      font-size: 12px;
+      color: var(--muted);
+      border: 1px dashed var(--border-strong);
+      border-radius: 7px;
+      line-height: 1.5;
+    }
+
+    .review-drawer-item {
+      border: 1px solid var(--border);
+      border-left: 3px solid #38bdf8;
+      border-radius: 6px;
+      background: var(--vscode-editor-background);
+      padding: 8px 9px;
+      cursor: pointer;
+      transition: border-color 0.12s ease, background 0.12s ease;
+    }
+
+    .review-drawer-item:hover {
+      border-color: var(--border-strong);
+      border-left-color: #38bdf8;
+      background: var(--surface-hover);
+    }
+
+    .review-drawer-item.resolved {
+      opacity: 0.62;
+      border-left-color: #22c55e;
+    }
+
+    .review-drawer-item-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-bottom: 4px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .review-drawer-item-body {
+      font-size: 12.5px;
+      line-height: 1.45;
+      color: var(--vscode-editor-foreground);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .review-prompt-preview {
+      margin-top: 6px;
+      padding: 8px;
+      max-height: 200px;
+      overflow: auto;
+      font-family: var(--vscode-editor-font-family, monospace);
+      font-size: 11px;
+      line-height: 1.4;
+      white-space: pre-wrap;
+      background: var(--vscode-editor-background);
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      color: var(--vscode-editor-foreground);
+    }
+
+    .review-sidebar-footer {
+      padding: 10px 12px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      background: var(--vscode-sideBar-background, var(--surface-subtle));
+    }
+
+    .review-footer-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .review-footer-row .pr-btn-primary {
+      flex: 1;
+      justify-content: center;
+      padding: 6px 10px;
     }
 
     .block-editor {
@@ -1677,6 +2209,7 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
       <span class="${badgeClass}">${escapeHtml(badgeText)}</span>
     </div>
     <div class="toolbar-right">
+      <button id="btn-review" class="${reviewOpen ? 'active' : ''}" title="Toggle PR Review Comments Drawer">${ICONS.comment}<span>Review</span><span id="review-count-badge" class="review-count-badge${unresolvedReviewCount === 0 ? ' empty' : ''}">${unresolvedReviewCount}</span></button>
       <button id="btn-edit-mode" title="Toggle Edit Mode (or double-click any Working Tree block)">${ICONS.edit}<span>Edit</span></button>
       <select id="select-theme" class="theme-select" title="Preview reading theme" aria-label="Preview reading theme">
         <option value="auto"${previewTheme === 'auto' ? ' selected' : ''}>Theme: VS Code</option>
@@ -1716,6 +2249,26 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
         </div>
       </div>
     </main>
+    <aside id="review-sidebar" class="review-sidebar${reviewOpen ? '' : ' hidden'}">
+      <div class="review-sidebar-header">
+        <span>PR Review <span id="review-header-count">(${unresolvedReviewCount})</span></span>
+        <button id="btn-review-clear" type="button" class="pr-mini-btn danger" title="Clear all review comments">Clear all</button>
+      </div>
+      <div class="review-sidebar-body">
+        <div>
+          <label class="review-note-label" for="review-general-note">General Note (optional)</label>
+          <textarea id="review-general-note" class="pr-comment-textarea" rows="2" placeholder="Overall feedback for the AI agent..."></textarea>
+        </div>
+        <div id="review-drawer-list"></div>
+        <div id="review-prompt-preview-box" class="review-prompt-preview hidden"></div>
+      </div>
+      <div class="review-sidebar-footer">
+        <div class="review-footer-row">
+          <button id="btn-copy-review-prompt" type="button" class="pr-btn pr-btn-primary">${ICONS.copy}<span id="copy-prompt-label">Copy Review Prompt</span></button>
+          <button id="btn-preview-review-prompt" type="button" class="pr-btn" title="Preview generated prompt">Preview</button>
+        </div>
+      </div>
+    </aside>
   </div>
 
   <div id="zoom-modal" class="zoom-modal hidden" role="dialog" aria-modal="true">
@@ -1744,14 +2297,33 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
       let previewTheme = ${JSON.stringify(previewTheme)};
       let onlyChanges = ${JSON.stringify(onlyChanges)};
       let tocOpen = ${JSON.stringify(tocOpen)};
+      let reviewOpen = ${JSON.stringify(reviewOpen)};
       let activeIdx = -1;
 
       const btnToc = document.getElementById('btn-toc');
       const tocSidebar = document.getElementById('toc-sidebar');
+      const btnReview = document.getElementById('btn-review');
+      const reviewSidebar = document.getElementById('review-sidebar');
+      const reviewCountBadge = document.getElementById('review-count-badge');
+      const reviewHeaderCount = document.getElementById('review-header-count');
+      const reviewGeneralNote = document.getElementById('review-general-note');
+      const reviewDrawerList = document.getElementById('review-drawer-list');
+      const reviewPromptPreviewBox = document.getElementById('review-prompt-preview-box');
+      const btnCopyReviewPrompt = document.getElementById('btn-copy-review-prompt');
+      const copyPromptLabel = document.getElementById('copy-prompt-label');
+      const btnPreviewReviewPrompt = document.getElementById('btn-preview-review-prompt');
+      const btnReviewClear = document.getElementById('btn-review-clear');
       const btnRef = document.getElementById('btn-ref');
       const btnEditMode = document.getElementById('btn-edit-mode');
       const selectTheme = document.getElementById('select-theme');
+      const baseMarkdownB64 = ${JSON.stringify(baseMarkdownB64)};
       const rawMarkdownB64 = ${JSON.stringify(currentMarkdownB64)};
+      const reviewState = ${initialReviewStateJson};
+      if (!reviewState.comments) reviewState.comments = [];
+      if (typeof reviewState.generalNote !== 'string') reviewState.generalNote = '';
+      const explainStates = new Map();
+      const pendingExplainRequests = new Map();
+      let previewPromptVisible = false;
       let editMode = false;
       let preferredEditorMode = 'split';
       let activeEditor = null;
@@ -2085,6 +2657,49 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
             pendingPreviewRequests.delete(msg.requestId);
             cb(msg.html || '', Boolean(msg.hasMermaid));
           }
+        } else if (msg.type === 'reviewPromptCopied') {
+          if (copyPromptLabel) {
+            copyPromptLabel.textContent = 'Copied!';
+            setTimeout(() => {
+              copyPromptLabel.textContent = 'Copy Review Prompt';
+            }, 1800);
+          }
+          if (previewPromptVisible && reviewPromptPreviewBox && typeof msg.prompt === 'string') {
+            reviewPromptPreviewBox.textContent = msg.prompt || '(No active comments)';
+          }
+        } else if (msg.type === 'reviewPromptPreview') {
+          if (reviewPromptPreviewBox) {
+            reviewPromptPreviewBox.textContent =
+              msg.prompt || 'Add at least one unresolved comment or general note to preview the prompt.';
+          }
+        } else if (msg.type === 'explainChunk' && msg.requestId) {
+          const st = pendingExplainRequests.get(msg.requestId);
+          if (st) {
+            st.text += msg.chunk || '';
+            st.status = 'streaming';
+            explainStates.set(st.blockKey, st);
+            renderExplainForBlockKey(st.blockKey);
+          }
+        } else if (msg.type === 'explainDone' && msg.requestId) {
+          const st = pendingExplainRequests.get(msg.requestId);
+          if (st) {
+            pendingExplainRequests.delete(msg.requestId);
+            st.status = 'done';
+            st.text = msg.explanation || st.text;
+            st.providerLabel = msg.providerLabel || '';
+            st.cached = Boolean(msg.cached);
+            explainStates.set(st.blockKey, st);
+            renderExplainForBlockKey(st.blockKey);
+          }
+        } else if (msg.type === 'explainError' && msg.requestId) {
+          const st = pendingExplainRequests.get(msg.requestId);
+          if (st) {
+            pendingExplainRequests.delete(msg.requestId);
+            st.status = 'error';
+            st.error = msg.error || 'Failed to explain change.';
+            explainStates.set(st.blockKey, st);
+            renderExplainForBlockKey(st.blockKey);
+          }
         }
       });
 
@@ -2368,6 +2983,11 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
         if (blockEl) {
           blockEl.classList.add('hidden');
           blockEl.insertAdjacentElement('afterend', editorEl);
+        } else if (customRange && customRange.anchorEl) {
+          customRange.anchorEl.insertAdjacentElement(
+            customRange.position || 'afterend',
+            editorEl
+          );
         } else {
           const targetContainer = getActiveContainer();
           const addBar = targetContainer.querySelector('.add-block-bar');
@@ -2465,7 +3085,23 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
           if (editorMode === 'visual' && visualDirty) {
             ta.value = domToMarkdown(visualPane);
           }
-          const newText = customRange ? '\\n' + ta.value : ta.value;
+          let newText = ta.value;
+          if (customRange) {
+            if (!newText.trim()) {
+              closeActiveEditor();
+              return;
+            }
+            const prevLine = startLine > 0 ? currentSourceLines[startLine - 1] : '';
+            const nextLine =
+              startLine < currentSourceLines.length ? currentSourceLines[startLine] : '';
+            const needLeadingBlank = startLine > 0 && prevLine.trim() !== '';
+            const needTrailingBlank =
+              startLine < currentSourceLines.length && nextLine.trim() !== '';
+            newText =
+              (needLeadingBlank ? '\\n' : '') +
+              newText.replace(/^\\n+|\\n+$/g, '') +
+              (needTrailingBlank ? '\\n' : '');
+          }
           vscode.postMessage({
             type: 'applyBlockEdit',
             startLine,
@@ -2572,27 +3208,652 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
         editorEl.querySelector('[data-editor-save]').addEventListener('click', saveEdit);
       }
 
-      // Attach hover Edit button and double-click handler to every Working Tree editable block
-      document.querySelectorAll('.editable-block[data-src-start][data-src-end]').forEach((block) => {
-        const trigger = document.createElement('button');
-        trigger.type = 'button';
-        trigger.className = 'block-edit-trigger';
-        trigger.title = 'Edit this block directly (Markdown / HTML / Image)';
-        trigger.textContent = 'Edit';
-        trigger.addEventListener('click', (e) => {
+      // --- PR-style Review Comments & Explain Change ---
+      const baseSourceText = baseMarkdownB64 ? decodeBase64Utf8(baseMarkdownB64) : '';
+      const baseSourceLines = baseSourceText ? baseSourceText.split('\\n') : [];
+
+      function escapeHtmlInline(text) {
+        return String(text || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function formatSimpleMarkdown(md) {
+        const lines = String(md || '').split('\\n');
+        let html = '';
+        let inList = false;
+        const backtickRe = new RegExp(
+          String.fromCharCode(96) + '([^' + String.fromCharCode(96) + ']+)' + String.fromCharCode(96),
+          'g'
+        );
+        const formatInline = (s) =>
+          escapeHtmlInline(s)
+            .replace(backtickRe, '<code>$1</code>')
+            .replace(/\\*\\*([^*]+)\\*\\*/g, '<strong>$1</strong>')
+            .replace(/\\*([^*]+)\\*/g, '<em>$1</em>');
+        for (const raw of lines) {
+          const line = raw.trim();
+          if (!line) {
+            if (inList) {
+              html += '</ul>';
+              inList = false;
+            }
+            continue;
+          }
+          const bulletMatch = line.match(/^[-*•]\\s+(.*)$/);
+          if (bulletMatch) {
+            if (!inList) {
+              html += '<ul>';
+              inList = true;
+            }
+            html += '<li>' + formatInline(bulletMatch[1]) + '</li>';
+          } else {
+            if (inList) {
+              html += '</ul>';
+              inList = false;
+            }
+            html += '<p>' + formatInline(line) + '</p>';
+          }
+        }
+        if (inList) html += '</ul>';
+        return html;
+      }
+
+      function getBlockMeta(blockEl) {
+        const changeAttr = blockEl.getAttribute('data-change-idx');
+        const changeIndex = changeAttr !== null && changeAttr !== '' ? Number(changeAttr) : undefined;
+        const kind = blockEl.getAttribute('data-diff-kind') || 'equal';
+        const blockTag = blockEl.getAttribute('data-block-tag') || '';
+        const heading = blockEl.getAttribute('data-heading') || '';
+        const oldStartAttr = blockEl.getAttribute('data-old-start');
+        const oldEndAttr = blockEl.getAttribute('data-old-end');
+        const newStartAttr = blockEl.getAttribute('data-src-start');
+        const newEndAttr = blockEl.getAttribute('data-src-end');
+        const oldStart = oldStartAttr !== null && oldStartAttr !== '' ? Number(oldStartAttr) : undefined;
+        const oldEnd = oldEndAttr !== null && oldEndAttr !== '' ? Number(oldEndAttr) : undefined;
+        const newStart = newStartAttr !== null && newStartAttr !== '' ? Number(newStartAttr) : undefined;
+        const newEnd = newEndAttr !== null && newEndAttr !== '' ? Number(newEndAttr) : undefined;
+
+        let blockKey = '';
+        if (changeIndex !== undefined) {
+          blockKey = 'chg:' + changeIndex;
+        } else if (newStart !== undefined && newEnd !== undefined) {
+          blockKey = 'new:' + newStart + '-' + newEnd;
+        } else if (oldStart !== undefined && oldEnd !== undefined) {
+          blockKey = 'old:' + oldStart + '-' + oldEnd;
+        } else {
+          blockKey = 'blk:' + kind + ':' + blockTag;
+        }
+
+        const oldSnippet =
+          oldStart !== undefined && oldEnd !== undefined
+            ? baseSourceLines.slice(oldStart, oldEnd).join('\\n')
+            : '';
+        const newSnippet =
+          newStart !== undefined && newEnd !== undefined
+            ? currentSourceLines.slice(newStart, newEnd).join('\\n')
+            : '';
+
+        return {
+          blockKey,
+          changeIndex,
+          kind,
+          blockTag,
+          heading,
+          oldStart,
+          oldEnd,
+          newStart,
+          newEnd,
+          oldSnippet,
+          newSnippet,
+        };
+      }
+
+      function formatCommentLineBadge(c) {
+        const start = c.newStart !== undefined ? c.newStart : c.oldStart;
+        const end = c.newEnd !== undefined ? c.newEnd : c.oldEnd;
+        if (start === undefined || end === undefined) return '';
+        const s = start + 1;
+        const e = Math.max(s, end);
+        return s === e ? 'L' + s : 'L' + s + '–' + e;
+      }
+
+      function syncReviewState() {
+        vscode.postMessage({ type: 'reviewStateChanged', reviewState });
+        renderReviewDrawer();
+        updateReviewBadges();
+        if (previewPromptVisible) {
+          vscode.postMessage({
+            type: 'requestReviewPromptPreview',
+            comments: reviewState.comments,
+            generalNote: reviewState.generalNote,
+          });
+        }
+      }
+
+      function updateReviewBadges() {
+        const unresolved = reviewState.comments.filter((c) => !c.resolved).length;
+        if (reviewCountBadge) {
+          reviewCountBadge.textContent = String(unresolved);
+          reviewCountBadge.classList.toggle('empty', unresolved === 0);
+        }
+        if (reviewHeaderCount) {
+          reviewHeaderCount.textContent = '(' + unresolved + ')';
+        }
+        document.querySelectorAll('.reviewable-block[data-block-key]').forEach((block) => {
+          const key = block.getAttribute('data-block-key');
+          const count = reviewState.comments.filter((c) => c.blockKey === key && !c.resolved).length;
+          const btn = block.querySelector(':scope > .block-actions .comment-btn');
+          if (btn) {
+            btn.classList.toggle('has-comments', count > 0);
+            btn.textContent = count > 0 ? 'Comment (' + count + ')' : '+ Comment';
+          }
+        });
+      }
+
+      function getBlocksByKey(blockKey) {
+        return Array.from(document.querySelectorAll('.reviewable-block')).filter(
+          (el) => el.getAttribute('data-block-key') === blockKey
+        );
+      }
+
+      function openCommentComposer(blockEl, existingCommentId) {
+        const meta = getBlockMeta(blockEl);
+        let stack = blockEl.querySelector(':scope > .pr-comment-stack');
+        if (!stack) {
+          stack = document.createElement('div');
+          stack.className = 'pr-comment-stack';
+          blockEl.appendChild(stack);
+        }
+        const existingComposer = stack.querySelector('.pr-comment-composer');
+        if (existingComposer) {
+          const ta = existingComposer.querySelector('textarea');
+          if (ta) ta.focus();
+          return;
+        }
+
+        const editingComment = existingCommentId
+          ? reviewState.comments.find((c) => c.id === existingCommentId)
+          : null;
+
+        const composer = document.createElement('div');
+        composer.className = 'pr-comment-composer';
+        composer.innerHTML =
+          '<textarea class="pr-comment-textarea" placeholder="Add a PR review comment for the AI agent... (Cmd/Ctrl+Enter to save)"></textarea>' +
+          '<div class="pr-composer-footer">' +
+            '<span class="pr-composer-hint">' +
+              (meta.heading ? escapeHtmlInline(meta.heading) + ' · ' : '') +
+              escapeHtmlInline(formatCommentLineBadge(meta) || meta.kind) +
+            '</span>' +
+            '<div class="pr-composer-btns">' +
+              '<button type="button" class="pr-btn" data-composer-cancel>Cancel</button>' +
+              '<button type="button" class="pr-btn pr-btn-primary" data-composer-save>' +
+                (editingComment ? 'Update Comment' : 'Add Comment') +
+              '</button>' +
+            '</div>' +
+          '</div>';
+
+        const ta = composer.querySelector('textarea');
+        if (editingComment) {
+          ta.value = editingComment.body;
+        }
+
+        const closeComposer = () => {
+          composer.remove();
+          if (stack && stack.children.length === 0) {
+            stack.remove();
+          }
+        };
+
+        const submitComment = () => {
+          const body = ta.value.trim();
+          if (!body) {
+            closeComposer();
+            return;
+          }
+          if (editingComment) {
+            editingComment.body = body;
+          } else {
+            reviewState.comments.push({
+              id: 'cmt-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7),
+              blockKey: meta.blockKey,
+              changeIndex: meta.changeIndex,
+              kind: meta.kind,
+              blockTag: meta.blockTag,
+              heading: meta.heading,
+              oldStart: meta.oldStart,
+              oldEnd: meta.oldEnd,
+              newStart: meta.newStart,
+              newEnd: meta.newEnd,
+              oldSnippet: meta.oldSnippet,
+              newSnippet: meta.newSnippet,
+              body,
+              resolved: false,
+              createdAt: Date.now(),
+            });
+          }
+          closeComposer();
+          renderCommentsForBlockKey(meta.blockKey);
+          syncReviewState();
+        };
+
+        composer.querySelector('[data-composer-cancel]').addEventListener('click', closeComposer);
+        composer.querySelector('[data-composer-save]').addEventListener('click', submitComment);
+        ta.addEventListener('keydown', (e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+            e.preventDefault();
+            submitComment();
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            closeComposer();
+          }
+        });
+
+        stack.appendChild(composer);
+        ta.focus();
+      }
+
+      function renderCommentsForBlockKey(blockKey) {
+        const blockComments = reviewState.comments.filter((c) => c.blockKey === blockKey);
+        getBlocksByKey(blockKey).forEach((blockEl) => {
+          let stack = blockEl.querySelector(':scope > .pr-comment-stack');
+          const existingComposer = stack ? stack.querySelector('.pr-comment-composer') : null;
+          if (blockComments.length === 0 && !existingComposer) {
+            if (stack) stack.remove();
+            return;
+          }
+          if (!stack) {
+            stack = document.createElement('div');
+            stack.className = 'pr-comment-stack';
+            blockEl.appendChild(stack);
+          }
+          stack.querySelectorAll('.pr-comment-card').forEach((el) => el.remove());
+
+          blockComments.forEach((c) => {
+            const card = document.createElement('div');
+            card.className = 'pr-comment-card' + (c.resolved ? ' resolved' : '');
+            const lineLabel = formatCommentLineBadge(c);
+            card.innerHTML =
+              '<div class="pr-comment-header">' +
+                '<span class="pr-comment-meta">' +
+                  '<span class="pr-pill pr-pill-' + escapeHtmlInline(c.kind) + '">' + escapeHtmlInline(c.kind) + '</span>' +
+                  (lineLabel ? '<span>' + escapeHtmlInline(lineLabel) + '</span>' : '') +
+                  (c.resolved ? '<span class="pr-pill pr-pill-resolved">Resolved</span>' : '') +
+                '</span>' +
+                '<span class="pr-comment-actions">' +
+                  '<button type="button" class="pr-mini-btn" data-cmt-resolve>' + (c.resolved ? 'Reopen' : 'Resolve') + '</button>' +
+                  '<button type="button" class="pr-mini-btn" data-cmt-edit>Edit</button>' +
+                  '<button type="button" class="pr-mini-btn danger" data-cmt-delete>Delete</button>' +
+                '</span>' +
+              '</div>' +
+              '<div class="pr-comment-body">' + escapeHtmlInline(c.body) + '</div>';
+
+            card.querySelector('[data-cmt-resolve]').addEventListener('click', (e) => {
+              e.stopPropagation();
+              c.resolved = !c.resolved;
+              renderCommentsForBlockKey(blockKey);
+              syncReviewState();
+            });
+            card.querySelector('[data-cmt-edit]').addEventListener('click', (e) => {
+              e.stopPropagation();
+              openCommentComposer(blockEl, c.id);
+            });
+            card.querySelector('[data-cmt-delete]').addEventListener('click', (e) => {
+              e.stopPropagation();
+              reviewState.comments = reviewState.comments.filter((item) => item.id !== c.id);
+              renderCommentsForBlockKey(blockKey);
+              syncReviewState();
+            });
+
+            if (existingComposer) {
+              stack.insertBefore(card, existingComposer);
+            } else {
+              stack.appendChild(card);
+            }
+          });
+        });
+      }
+
+      function renderAllInlineComments() {
+        const keys = new Set(reviewState.comments.map((c) => c.blockKey));
+        keys.forEach((key) => renderCommentsForBlockKey(key));
+      }
+
+      function renderReviewDrawer() {
+        if (!reviewDrawerList) return;
+        if (reviewGeneralNote && reviewGeneralNote.value !== reviewState.generalNote) {
+          reviewGeneralNote.value = reviewState.generalNote;
+        }
+        reviewDrawerList.innerHTML = '';
+        if (reviewState.comments.length === 0) {
+          reviewDrawerList.innerHTML =
+            '<div class="review-list-empty">Hover any block and click <strong>+ Comment</strong> to leave PR-style review notes, then click <strong>Copy Review Prompt</strong> to send them all to your AI agent.</div>';
+          return;
+        }
+        reviewState.comments.forEach((c) => {
+          const item = document.createElement('div');
+          item.className = 'review-drawer-item' + (c.resolved ? ' resolved' : '');
+          const lineLabel = formatCommentLineBadge(c);
+          item.innerHTML =
+            '<div class="review-drawer-item-top">' +
+              '<span>' +
+                '<span class="pr-pill pr-pill-' + escapeHtmlInline(c.kind) + '">' + escapeHtmlInline(c.kind) + '</span> ' +
+                (lineLabel ? escapeHtmlInline(lineLabel) : '') +
+                (c.heading ? ' · ' + escapeHtmlInline(c.heading) : '') +
+              '</span>' +
+              '<button type="button" class="pr-mini-btn danger" data-drawer-del title="Delete comment">✕</button>' +
+            '</div>' +
+            '<div class="review-drawer-item-body">' + escapeHtmlInline(c.body) + '</div>';
+
+          item.addEventListener('click', (e) => {
+            if (e.target && e.target.closest('[data-drawer-del]')) return;
+            const container = getActiveContainer();
+            const target = Array.from(container.querySelectorAll('.reviewable-block')).find(
+              (el) => el.getAttribute('data-block-key') === c.blockKey
+            );
+            if (target) {
+              clearActiveHighlight();
+              target.classList.add('change-active');
+              target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+          });
+
+          item.querySelector('[data-drawer-del]').addEventListener('click', (e) => {
+            e.stopPropagation();
+            const key = c.blockKey;
+            reviewState.comments = reviewState.comments.filter((x) => x.id !== c.id);
+            renderCommentsForBlockKey(key);
+            syncReviewState();
+          });
+
+          reviewDrawerList.appendChild(item);
+        });
+      }
+
+      function renderExplainForBlockKey(blockKey) {
+        const st = explainStates.get(blockKey);
+        getBlocksByKey(blockKey).forEach((blockEl) => {
+          let slot = blockEl.querySelector(':scope > .ai-explain-slot');
+          if (!st) {
+            if (slot) slot.remove();
+            return;
+          }
+          if (!slot) {
+            slot = document.createElement('div');
+            slot.className = 'ai-explain-slot';
+            blockEl.appendChild(slot);
+          }
+
+          let bodyHtml = '';
+          if (st.status === 'loading') {
+            bodyHtml = '<div class="ai-explain-loading">Analyzing diff...</div>';
+          } else if (st.status === 'error') {
+            bodyHtml =
+              '<div class="ai-explain-error">' + escapeHtmlInline(st.error || 'Failed to explain change.') + '</div>' +
+              '<div style="margin-top:8px;"><button type="button" class="pr-btn" data-open-ai-settings>Configure AI Settings</button></div>';
+          } else {
+            bodyHtml = formatSimpleMarkdown(st.text || '');
+          }
+
+          const providerTag = st.providerLabel
+            ? '<span class="ai-explain-provider">' + escapeHtmlInline(st.providerLabel) + (st.cached ? ' · cached' : '') + '</span>'
+            : '';
+
+          slot.innerHTML =
+            '<div class="ai-explain-card">' +
+              '<div class="ai-explain-header">' +
+                '<span class="ai-explain-title">✦ AI Explanation ' + providerTag + '</span>' +
+                '<span class="pr-comment-actions">' +
+                  (st.status === 'done' ? '<button type="button" class="pr-mini-btn" data-explain-copy>Copy</button>' : '') +
+                  '<button type="button" class="pr-mini-btn" data-explain-close>Dismiss</button>' +
+                '</span>' +
+              '</div>' +
+              '<div class="ai-explain-body">' + bodyHtml + '</div>' +
+            '</div>';
+
+          const copyBtn = slot.querySelector('[data-explain-copy]');
+          if (copyBtn) {
+            copyBtn.addEventListener('click', (e) => {
+              e.stopPropagation();
+              vscode.postMessage({ type: 'copyText', text: st.text || '' });
+            });
+          }
+          const closeBtn = slot.querySelector('[data-explain-close]');
+          if (closeBtn) {
+            closeBtn.addEventListener('click', (e) => {
+              e.stopPropagation();
+              explainStates.delete(blockKey);
+              renderExplainForBlockKey(blockKey);
+            });
+          }
+          const settingsBtn = slot.querySelector('[data-open-ai-settings]');
+          if (settingsBtn) {
+            settingsBtn.addEventListener('click', (e) => {
+              e.stopPropagation();
+              vscode.postMessage({ type: 'openAiSettings' });
+            });
+          }
+        });
+      }
+
+      function requestExplainBlock(blockEl) {
+        const meta = getBlockMeta(blockEl);
+        const existing = explainStates.get(meta.blockKey);
+        if (existing && (existing.status === 'loading' || existing.status === 'streaming')) {
+          return;
+        }
+        const requestId = 'exp-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
+        const st = {
+          requestId,
+          blockKey: meta.blockKey,
+          status: 'loading',
+          text: '',
+          providerLabel: '',
+          cached: false,
+          error: '',
+        };
+        explainStates.set(meta.blockKey, st);
+        pendingExplainRequests.set(requestId, st);
+        renderExplainForBlockKey(meta.blockKey);
+
+        vscode.postMessage({
+          type: 'explainBlock',
+          requestId,
+          blockKey: meta.blockKey,
+          kind: meta.kind,
+          blockTag: meta.blockTag,
+          heading: meta.heading,
+          oldMarkdown: meta.oldSnippet,
+          newMarkdown: meta.newSnippet,
+        });
+      }
+
+      // Attach floating action bar (Comment, Explain, Edit) to every reviewable block
+      document.querySelectorAll('.reviewable-block').forEach((block) => {
+        const meta = getBlockMeta(block);
+        block.setAttribute('data-block-key', meta.blockKey);
+
+        const actions = document.createElement('div');
+        actions.className = 'block-actions';
+
+        const commentBtn = document.createElement('button');
+        commentBtn.type = 'button';
+        commentBtn.className = 'block-action-btn comment-btn';
+        commentBtn.title = 'Add a PR review comment on this block';
+        commentBtn.textContent = '+ Comment';
+        commentBtn.addEventListener('click', (e) => {
           e.preventDefault();
           e.stopPropagation();
-          openBlockEditor(block);
+          openCommentComposer(block);
         });
-        block.appendChild(trigger);
+        actions.appendChild(commentBtn);
 
+        if (meta.kind !== 'equal') {
+          const explainBtn = document.createElement('button');
+          explainBtn.type = 'button';
+          explainBtn.className = 'block-action-btn explain-btn';
+          explainBtn.title = 'Explain this change with AI';
+          explainBtn.textContent = '✦ Explain';
+          explainBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            requestExplainBlock(block);
+          });
+          actions.appendChild(explainBtn);
+        }
+
+        const editableTarget = block.classList.contains('editable-block')
+          ? block
+          : block.querySelector(':scope > .sbs-right.editable-block');
+
+        if (editableTarget) {
+          const editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.className = 'block-action-btn';
+          editBtn.title = 'Edit this block directly (Markdown / HTML / Image)';
+          editBtn.textContent = 'Edit';
+          editBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            openBlockEditor(editableTarget);
+          });
+          actions.appendChild(editBtn);
+        }
+
+        block.appendChild(actions);
+      });
+
+      // Double-click to edit on Working Tree editable blocks
+      document.querySelectorAll('.editable-block[data-src-start][data-src-end]').forEach((block) => {
         block.addEventListener('dblclick', (e) => {
-          if (e.target && e.target.closest('button, a, .block-editor')) {
+          if (
+            e.target &&
+            e.target.closest(
+              'button, a, .block-editor, .pr-comment-stack, .ai-explain-slot, .block-actions'
+            )
+          ) {
             return;
           }
           openBlockEditor(block);
         });
       });
+
+      if (btnReview && reviewSidebar) {
+        btnReview.addEventListener('click', () => {
+          reviewOpen = !reviewOpen;
+          reviewSidebar.classList.toggle('hidden', !reviewOpen);
+          btnReview.classList.toggle('active', reviewOpen);
+          postState();
+        });
+      }
+
+      if (reviewGeneralNote) {
+        reviewGeneralNote.value = reviewState.generalNote || '';
+        reviewGeneralNote.addEventListener('input', () => {
+          reviewState.generalNote = reviewGeneralNote.value;
+          vscode.postMessage({ type: 'reviewStateChanged', reviewState });
+          if (previewPromptVisible) {
+            vscode.postMessage({
+              type: 'requestReviewPromptPreview',
+              comments: reviewState.comments,
+              generalNote: reviewState.generalNote,
+            });
+          }
+        });
+      }
+
+      if (btnCopyReviewPrompt) {
+        btnCopyReviewPrompt.addEventListener('click', () => {
+          vscode.postMessage({
+            type: 'copyReviewPrompt',
+            comments: reviewState.comments,
+            generalNote: reviewState.generalNote,
+          });
+        });
+      }
+
+      if (btnPreviewReviewPrompt && reviewPromptPreviewBox) {
+        btnPreviewReviewPrompt.addEventListener('click', () => {
+          previewPromptVisible = !previewPromptVisible;
+          reviewPromptPreviewBox.classList.toggle('hidden', !previewPromptVisible);
+          btnPreviewReviewPrompt.classList.toggle('active', previewPromptVisible);
+          if (previewPromptVisible) {
+            vscode.postMessage({
+              type: 'requestReviewPromptPreview',
+              comments: reviewState.comments,
+              generalNote: reviewState.generalNote,
+            });
+          }
+        });
+      }
+
+      if (btnReviewClear) {
+        btnReviewClear.addEventListener('click', () => {
+          if (reviewState.comments.length === 0 && !reviewState.generalNote.trim()) {
+            return;
+          }
+          const oldKeys = Array.from(new Set(reviewState.comments.map((c) => c.blockKey)));
+          reviewState.comments = [];
+          reviewState.generalNote = '';
+          if (reviewGeneralNote) reviewGeneralNote.value = '';
+          oldKeys.forEach((k) => renderCommentsForBlockKey(k));
+          syncReviewState();
+        });
+      }
+
+      renderAllInlineComments();
+      renderReviewDrawer();
+      updateReviewBadges();
+
+      // Insert-between-blocks hover zones for Inline and Side-by-side views
+      function createInsertZone(insertLine, label) {
+        const zone = document.createElement('div');
+        zone.className = 'block-insert-zone';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'block-insert-btn';
+        btn.title = 'Insert a new Markdown block here';
+        btn.textContent = label || '+ Add block';
+        btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          openBlockEditor(null, {
+            startLine: insertLine,
+            endLine: insertLine,
+            anchorEl: zone,
+            position: 'afterend',
+          });
+        });
+        zone.appendChild(btn);
+        return zone;
+      }
+
+      function attachInsertZones(containerSelector, blockSelector) {
+        const container = document.querySelector(containerSelector);
+        if (!container) return;
+        const blocks = Array.from(container.querySelectorAll(blockSelector));
+        let addedTopZone = false;
+        blocks.forEach((block) => {
+          const startAttr = block.getAttribute('data-src-start');
+          const endAttr = block.getAttribute('data-src-end');
+          const tag = block.getAttribute('data-block-tag') || '';
+          if (startAttr === null || endAttr === null) return;
+          const srcStart = Number(startAttr);
+          const srcEnd = Number(endAttr);
+          if (Number.isNaN(srcStart) || Number.isNaN(srcEnd)) return;
+
+          if (!addedTopZone && tag !== 'frontmatter') {
+            block.insertAdjacentElement('beforebegin', createInsertZone(srcStart, '+ Add block above'));
+            addedTopZone = true;
+          }
+          block.insertAdjacentElement('afterend', createInsertZone(srcEnd, '+ Add block'));
+        });
+      }
+
+      attachInsertZones('#view-inline', ':scope > .reviewable-block[data-src-start][data-src-end]');
+      attachInsertZones('#view-sbs .sbs-body', ':scope > .sbs-row[data-src-start][data-src-end]');
 
       document.querySelectorAll('[data-add-block]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -2635,7 +3896,7 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
       }
 
       function postState() {
-        vscode.postMessage({ type: 'stateChanged', mode: currentMode, previewTheme, onlyChanges, tocOpen });
+        vscode.postMessage({ type: 'stateChanged', mode: currentMode, previewTheme, onlyChanges, tocOpen, reviewOpen });
       }
 
       function setMode(mode) {

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { renderMarkdownDiff, renderMarkdownFragment, splitFrontmatter, splitTopLevelBlocks } from '../src/markdownDiff';
 import { buildWebviewHtml } from '../src/webview';
+import { buildReviewPrompt } from '../src/reviewComments';
 
 test('splitFrontmatter extracts YAML frontmatter cleanly', () => {
   const md = '---\nid: PRO-001\nstatus: draft\n---\n\n# Title\n';
@@ -314,4 +315,80 @@ test('renderMarkdownFragment renders live preview for Markdown, Alerts, KaTeX, a
   assert.match(res.html, /md-alert md-alert-tip/);
   assert.match(res.html, /class="katex"/);
   assert.match(res.html, /src="vscode-webview:\/\/live\/media\/a\.png"/);
+});
+
+test('renderMarkdownDiff attaches old/new line ranges and block metadata for PR review & Explain', () => {
+  const oldMd = '# Architecture\n\nOld paragraph.\n\n```mermaid\nflowchart LR\n  A --> B\n```\n';
+  const newMd = '# Architecture\n\nNew paragraph.\n\n```mermaid\nflowchart LR\n  A --> C\n```\n';
+  const res = renderMarkdownDiff(oldMd, newMd);
+
+  assert.match(res.inlineHtml, /data-diff-kind="modified"/);
+  assert.match(res.inlineHtml, /data-block-tag="mermaid"/);
+  assert.match(res.inlineHtml, /data-heading="Architecture"/);
+  assert.match(res.inlineHtml, /data-old-start="\d+" data-old-end="\d+"/);
+
+  const mermaidRow = res.sideBySideRows.find((r) => r.blockTag === 'mermaid');
+  assert.ok(mermaidRow, 'Expected mermaid side-by-side row');
+  assert.equal(mermaidRow.kind, 'modified');
+  assert.equal(mermaidRow.headingText, 'Architecture');
+  assert.ok(mermaidRow.oldSrcStart !== undefined && mermaidRow.newSrcStart !== undefined);
+});
+
+test('buildReviewPrompt formats PR comments cleanly, skips resolved, and escapes nested fences', () => {
+  const prompt = buildReviewPrompt({
+    relativePath: 'docs/architecture.md',
+    baseRefLabel: 'HEAD',
+    generalNote: 'Keep tone concise and update all diagrams.',
+    comments: [
+      {
+        id: 'c2',
+        blockKey: 'chg:1',
+        kind: 'modified',
+        blockTag: 'mermaid',
+        heading: 'Auth Flow',
+        oldStart: 10,
+        oldEnd: 14,
+        newStart: 10,
+        newEnd: 15,
+        oldSnippet: '```mermaid\nflowchart LR\n  A --> B\n```',
+        newSnippet: '```mermaid\nflowchart LR\n  A --> C\n```',
+        body: 'Add a retry edge from C back to A.',
+        resolved: false,
+        createdAt: 200,
+      },
+      {
+        id: 'c1',
+        blockKey: 'chg:0',
+        kind: 'added',
+        heading: 'Overview',
+        newStart: 2,
+        newEnd: 4,
+        newSnippet: 'New intro paragraph.',
+        body: 'Shorten this to one sentence.',
+        resolved: false,
+        createdAt: 100,
+      },
+      {
+        id: 'c3',
+        blockKey: 'chg:2',
+        kind: 'removed',
+        oldStart: 20,
+        oldEnd: 22,
+        oldSnippet: 'Deleted note.',
+        body: 'Already handled.',
+        resolved: true,
+        createdAt: 300,
+      },
+    ],
+  });
+
+  assert.match(prompt, /Please update `docs\/architecture\.md`/);
+  assert.match(prompt, /### General Review Note\nKeep tone concise/);
+  assert.match(prompt, /### Review Comments \(2\)/);
+  // Ordered by line number: Overview (Line 3-4) comes before Auth Flow (Line 11-15)
+  assert.ok(prompt.indexOf('Shorten this to one sentence.') < prompt.indexOf('Add a retry edge'));
+  // Resolved comment is excluded
+  assert.doesNotMatch(prompt, /Already handled\./);
+  // Nested triple-backtick Mermaid block uses 4-backtick outer fence
+  assert.match(prompt, /````markdown/);
 });

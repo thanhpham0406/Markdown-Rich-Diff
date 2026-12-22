@@ -25,6 +25,10 @@ export interface SideBySideRow {
   headingId?: string;
   isHeading?: boolean;
   sectionIndex?: number;
+  headingText?: string;
+  blockTag?: string;
+  oldSrcStart?: number;
+  oldSrcEnd?: number;
   newSrcStart?: number;
   newSrcEnd?: number;
 }
@@ -438,6 +442,28 @@ function srcRangeAttrs(start?: number, end?: number): string {
     return '';
   }
   return ` data-src-start="${start}" data-src-end="${end}"`;
+}
+
+function oldRangeAttrs(start?: number, end?: number): string {
+  if (start === undefined || end === undefined) {
+    return '';
+  }
+  return ` data-old-start="${start}" data-old-end="${end}"`;
+}
+
+function blockMetaAttrs(
+  kind: 'equal' | 'added' | 'removed' | 'modified',
+  blockTag?: string,
+  heading?: string
+): string {
+  let attrs = ` data-diff-kind="${kind}"`;
+  if (blockTag) {
+    attrs += ` data-block-tag="${escapeHtml(blockTag)}"`;
+  }
+  if (heading) {
+    attrs += ` data-heading="${escapeHtml(heading)}"`;
+  }
+  return attrs;
 }
 
 function stripTags(html: string): string {
@@ -1420,8 +1446,15 @@ export function renderMarkdownDiff(
     isEqualHeading?: boolean;
     srcStart?: number;
     srcEnd?: number;
+    oldSrcStart?: number;
+    oldSrcEnd?: number;
+    blockTag?: string;
+    headingText?: string;
   }> = [];
   const sideBySideRows: SideBySideRow[] = [];
+
+  const getCurrentHeadingText = (sectionIndex: number | undefined): string | undefined =>
+    sectionIndex !== undefined ? toc[sectionIndex]?.text : undefined;
 
   const markSectionChanged = (sectionIndex: number | undefined) => {
     if (sectionIndex === undefined || sectionIndex < 0) {
@@ -1459,18 +1492,26 @@ export function renderMarkdownDiff(
   };
 
   const fmDiff = renderFrontmatterDiff(oldSplit.frontmatter, newSplit.frontmatter, nextChangeIdx);
+  const fmOldStart = oldSplit.frontmatter !== null ? 0 : undefined;
+  const fmOldEnd = oldSplit.frontmatter !== null ? oldSplit.bodyStartLine : undefined;
   const fmSrcStart = newSplit.frontmatter !== null ? 0 : undefined;
   const fmSrcEnd = newSplit.frontmatter !== null ? newSplit.bodyStartLine : undefined;
+  const fmKind = fmDiff.row?.kind ?? 'equal';
   if (fmDiff.inlineHtml) {
-    const fmWrapped =
-      fmSrcStart !== undefined && fmSrcEnd !== undefined
-        ? `<div class="editable-block"${srcRangeAttrs(fmSrcStart, fmSrcEnd)}>${fmDiff.inlineHtml}</div>`
-        : fmDiff.inlineHtml;
+    const fmEditCls =
+      fmSrcStart !== undefined && fmSrcEnd !== undefined ? ' editable-block' : '';
+    const fmChangeAttr =
+      fmDiff.row?.changeIndex !== undefined ? ` data-change-idx="${fmDiff.row.changeIndex}"` : '';
+    const fmWrapped = `<div class="reviewable-block${fmEditCls}"${fmChangeAttr}${srcRangeAttrs(fmSrcStart, fmSrcEnd)}${oldRangeAttrs(fmOldStart, fmOldEnd)}${blockMetaAttrs(fmKind, 'frontmatter', 'Frontmatter')}>${fmDiff.inlineHtml}</div>`;
     inlineEntries.push({ html: fmWrapped });
   }
   if (fmDiff.row) {
+    fmDiff.row.oldSrcStart = fmOldStart;
+    fmDiff.row.oldSrcEnd = fmOldEnd;
     fmDiff.row.newSrcStart = fmSrcStart;
     fmDiff.row.newSrcEnd = fmSrcEnd;
+    fmDiff.row.blockTag = 'frontmatter';
+    fmDiff.row.headingText = 'Frontmatter';
     sideBySideRows.push(fmDiff.row);
     if (fmDiff.changed) {
       if (fmDiff.row.kind === 'added') {
@@ -1559,8 +1600,10 @@ export function renderMarkdownDiff(
             ? injectIdToOpeningTag(paired.right, headingInfo.id)
             : paired.right;
 
+          const modTag = oldB.tag === 'mermaid' || newB.tag === 'mermaid' ? 'mermaid' : newB.tag;
+          const modHeading = getCurrentHeadingText(currentSectionIndex);
           inlineEntries.push({
-            html: `<div class="diff-block diff-block-mod editable-block" data-change-idx="${idx}"${srcRangeAttrs(newB.srcStart, newB.srcEnd)}>${inlineBody}</div>`,
+            html: `<div class="diff-block diff-block-mod reviewable-block editable-block" data-change-idx="${idx}"${srcRangeAttrs(newB.srcStart, newB.srcEnd)}${oldRangeAttrs(oldB.srcStart, oldB.srcEnd)}${blockMetaAttrs('modified', modTag, modHeading)}>${inlineBody}</div>`,
             sectionIndex: currentSectionIndex,
           });
           sideBySideRows.push({
@@ -1571,6 +1614,10 @@ export function renderMarkdownDiff(
             headingId: headingInfo.id,
             isHeading: Boolean(headingInfo.id),
             sectionIndex: currentSectionIndex,
+            headingText: modHeading,
+            blockTag: modTag,
+            oldSrcStart: oldB.srcStart,
+            oldSrcEnd: oldB.srcEnd,
             newSrcStart: newB.srcStart,
             newSrcEnd: newB.srcEnd,
           });
@@ -1579,8 +1626,9 @@ export function renderMarkdownDiff(
           stats.removedBlocks++;
           markSectionChanged(currentSectionIndex);
           const rendered = renderBlockHtml(oldB, 'removed');
+          const delHeading = getCurrentHeadingText(currentSectionIndex);
           inlineEntries.push({
-            html: `<div class="diff-block diff-block-del" data-change-idx="${idx}">${rendered}</div>`,
+            html: `<div class="diff-block diff-block-del reviewable-block" data-change-idx="${idx}"${oldRangeAttrs(oldB.srcStart, oldB.srcEnd)}${blockMetaAttrs('removed', oldB.tag, delHeading)}>${rendered}</div>`,
             sectionIndex: currentSectionIndex,
           });
           sideBySideRows.push({
@@ -1589,6 +1637,10 @@ export function renderMarkdownDiff(
             kind: 'removed',
             changeIndex: idx,
             sectionIndex: currentSectionIndex,
+            headingText: delHeading,
+            blockTag: oldB.tag,
+            oldSrcStart: oldB.srcStart,
+            oldSrcEnd: oldB.srcEnd,
           });
         }
       }
@@ -1610,8 +1662,9 @@ export function renderMarkdownDiff(
         if (headingInfo.id) {
           rendered = injectIdToOpeningTag(rendered, headingInfo.id);
         }
+        const addHeading = getCurrentHeadingText(currentSectionIndex);
         inlineEntries.push({
-          html: `<div class="diff-block diff-block-ins editable-block" data-change-idx="${idx}"${srcRangeAttrs(newB.srcStart, newB.srcEnd)}>${rendered}</div>`,
+          html: `<div class="diff-block diff-block-ins reviewable-block editable-block" data-change-idx="${idx}"${srcRangeAttrs(newB.srcStart, newB.srcEnd)}${blockMetaAttrs('added', newB.tag, addHeading)}>${rendered}</div>`,
           sectionIndex: currentSectionIndex,
         });
         sideBySideRows.push({
@@ -1622,6 +1675,8 @@ export function renderMarkdownDiff(
           headingId: headingInfo.id,
           isHeading: Boolean(headingInfo.id),
           sectionIndex: currentSectionIndex,
+          headingText: addHeading,
+          blockTag: newB.tag,
           newSrcStart: newB.srcStart,
           newSrcEnd: newB.srcEnd,
         });
@@ -1636,8 +1691,9 @@ export function renderMarkdownDiff(
         stats.removedBlocks++;
         markSectionChanged(currentSectionIndex);
         const rendered = renderBlockHtml(oldB, 'removed');
+        const delHeading = getCurrentHeadingText(currentSectionIndex);
         inlineEntries.push({
-          html: `<div class="diff-block diff-block-del" data-change-idx="${idx}">${rendered}</div>`,
+          html: `<div class="diff-block diff-block-del reviewable-block" data-change-idx="${idx}"${oldRangeAttrs(oldB.srcStart, oldB.srcEnd)}${blockMetaAttrs('removed', oldB.tag, delHeading)}>${rendered}</div>`,
           sectionIndex: currentSectionIndex,
         });
         sideBySideRows.push({
@@ -1646,6 +1702,10 @@ export function renderMarkdownDiff(
           kind: 'removed',
           changeIndex: idx,
           sectionIndex: currentSectionIndex,
+          headingText: delHeading,
+          blockTag: oldB.tag,
+          oldSrcStart: oldB.srcStart,
+          oldSrcEnd: oldB.srcEnd,
         });
       }
     } else if (part.added) {
@@ -1664,8 +1724,9 @@ export function renderMarkdownDiff(
         if (headingInfo.id) {
           rendered = injectIdToOpeningTag(rendered, headingInfo.id);
         }
+        const addHeading = getCurrentHeadingText(currentSectionIndex);
         inlineEntries.push({
-          html: `<div class="diff-block diff-block-ins editable-block" data-change-idx="${idx}"${srcRangeAttrs(newB.srcStart, newB.srcEnd)}>${rendered}</div>`,
+          html: `<div class="diff-block diff-block-ins reviewable-block editable-block" data-change-idx="${idx}"${srcRangeAttrs(newB.srcStart, newB.srcEnd)}${blockMetaAttrs('added', newB.tag, addHeading)}>${rendered}</div>`,
           sectionIndex: currentSectionIndex,
         });
         sideBySideRows.push({
@@ -1676,20 +1737,26 @@ export function renderMarkdownDiff(
           headingId: headingInfo.id,
           isHeading: Boolean(headingInfo.id),
           sectionIndex: currentSectionIndex,
+          headingText: addHeading,
+          blockTag: newB.tag,
           newSrcStart: newB.srcStart,
           newSrcEnd: newB.srcEnd,
         });
       }
     } else {
+      const equalOldSlice = oldBlocks.slice(oldCursor, oldCursor + part.value.length);
       const equalSlice = newBlocks.slice(newCursor, newCursor + part.value.length);
       oldCursor += part.value.length;
       newCursor += part.value.length;
-      for (const eqB of equalSlice) {
+      for (let eqIdx = 0; eqIdx < equalSlice.length; eqIdx++) {
+        const eqB = equalSlice[eqIdx];
+        const eqOldB = equalOldSlice[eqIdx];
         const headingInfo = registerHeading(eqB, false);
         if (headingInfo.sectionIndex !== undefined) {
           currentSectionIndex = headingInfo.sectionIndex;
         }
         let rendered = renderBlockHtml(eqB, 'equal');
+        const eqHeading = getCurrentHeadingText(headingInfo.sectionIndex ?? currentSectionIndex);
         if (headingInfo.id) {
           rendered = injectIdToOpeningTag(rendered, headingInfo.id);
           inlineEntries.push({
@@ -1698,10 +1765,14 @@ export function renderMarkdownDiff(
             isEqualHeading: true,
             srcStart: eqB.srcStart,
             srcEnd: eqB.srcEnd,
+            oldSrcStart: eqOldB?.srcStart,
+            oldSrcEnd: eqOldB?.srcEnd,
+            blockTag: eqB.tag,
+            headingText: eqHeading,
           });
         } else {
           inlineEntries.push({
-            html: `<div class="diff-equal editable-block"${srcRangeAttrs(eqB.srcStart, eqB.srcEnd)}>${rendered}</div>`,
+            html: `<div class="diff-equal reviewable-block editable-block"${srcRangeAttrs(eqB.srcStart, eqB.srcEnd)}${oldRangeAttrs(eqOldB?.srcStart, eqOldB?.srcEnd)}${blockMetaAttrs('equal', eqB.tag, eqHeading)}>${rendered}</div>`,
             sectionIndex: currentSectionIndex,
           });
         }
@@ -1712,6 +1783,10 @@ export function renderMarkdownDiff(
           headingId: headingInfo.id,
           isHeading: Boolean(headingInfo.id),
           sectionIndex: headingInfo.sectionIndex ?? currentSectionIndex,
+          headingText: eqHeading,
+          blockTag: eqB.tag,
+          oldSrcStart: eqOldB?.srcStart,
+          oldSrcEnd: eqOldB?.srcEnd,
           newSrcStart: eqB.srcStart,
           newSrcEnd: eqB.srcEnd,
         });
@@ -1723,8 +1798,10 @@ export function renderMarkdownDiff(
     .map((entry) => {
       if (entry.isEqualHeading && entry.sectionIndex !== undefined) {
         const hasSectionChanges = toc[entry.sectionIndex]?.hasChanges ?? false;
-        const cls = hasSectionChanges ? 'diff-heading-ctx editable-block' : 'diff-equal editable-block';
-        return `<div class="${cls}"${srcRangeAttrs(entry.srcStart, entry.srcEnd)}>${entry.html}</div>`;
+        const cls = hasSectionChanges
+          ? 'diff-heading-ctx reviewable-block editable-block'
+          : 'diff-equal reviewable-block editable-block';
+        return `<div class="${cls}"${srcRangeAttrs(entry.srcStart, entry.srcEnd)}${oldRangeAttrs(entry.oldSrcStart, entry.oldSrcEnd)}${blockMetaAttrs('equal', entry.blockTag, entry.headingText)}>${entry.html}</div>`;
       }
       return entry.html;
     })

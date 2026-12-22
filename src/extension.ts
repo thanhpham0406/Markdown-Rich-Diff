@@ -1,8 +1,10 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { explainBlockChange } from './aiExplain';
 import { BaseRef, getBaseBinaryFile, getBaseContent, getRepoRoot, listGitRefOptions } from './git';
 import { MermaidViewMode, renderMarkdownDiff, renderMarkdownFragment } from './markdownDiff';
+import { buildReviewPrompt, FileReviewState, ReviewComment } from './reviewComments';
 import { buildWebviewHtml, PreviewTheme, ViewMode } from './webview';
 
 function getConfig() {
@@ -33,7 +35,11 @@ interface PanelSession {
   previewTheme: PreviewTheme;
   onlyChanges: boolean;
   tocOpen: boolean;
+  reviewOpen: boolean;
   baseRef: BaseRef;
+  relativePath: string;
+  baseRefLabel: string;
+  reviewState: FileReviewState;
   localResourceRoots: vscode.Uri[];
   disposables: vscode.Disposable[];
   timer?: NodeJS.Timeout;
@@ -41,6 +47,26 @@ interface PanelSession {
 
 const sessions = new Map<string, PanelSession>();
 let extensionUri: vscode.Uri;
+let extensionContext: vscode.ExtensionContext | undefined;
+
+function reviewStorageKey(fsPath: string): string {
+  return `mdRenderedDiff.review.${fsPath}`;
+}
+
+function loadReviewState(fsPath: string): FileReviewState {
+  const saved = extensionContext?.workspaceState.get<FileReviewState>(reviewStorageKey(fsPath));
+  if (saved && Array.isArray(saved.comments)) {
+    return {
+      comments: saved.comments,
+      generalNote: typeof saved.generalNote === 'string' ? saved.generalNote : '',
+    };
+  }
+  return { comments: [], generalNote: '' };
+}
+
+function saveReviewState(fsPath: string, state: FileReviewState): void {
+  void extensionContext?.workspaceState.update(reviewStorageKey(fsPath), state);
+}
 
 function normalizeToFileUri(uri: vscode.Uri | undefined): vscode.Uri | undefined {
   if (!uri) {
@@ -241,6 +267,9 @@ async function updatePanel(session: PanelSession): Promise<void> {
     const katexDiskUri = vscode.Uri.joinPath(extensionUri, 'dist', 'media', 'katex', 'katex.min.css');
     const katexCssUri = session.panel.webview.asWebviewUri(katexDiskUri).toString();
 
+    session.relativePath = baseResult.relativePath;
+    session.baseRefLabel = baseResult.refLabel;
+
     session.panel.webview.html = buildWebviewHtml({
       fileName,
       relativePath: baseResult.relativePath,
@@ -252,10 +281,13 @@ async function updatePanel(session: PanelSession): Promise<void> {
       previewTheme: session.previewTheme,
       onlyChanges: session.onlyChanges,
       tocOpen: session.tocOpen,
+      reviewOpen: session.reviewOpen,
       cspSource: session.panel.webview.cspSource,
       mermaidScriptUri,
       katexCssUri,
+      baseMarkdown: baseResult.content,
       currentMarkdown: currentContent,
+      reviewState: session.reviewState,
       diff,
     });
   } catch (err) {
@@ -415,6 +447,8 @@ async function openRenderedDiff(arg?: unknown): Promise<void> {
     }
   );
 
+  const initialReviewState = loadReviewState(key);
+
   const session: PanelSession = {
     uri,
     panel,
@@ -422,7 +456,11 @@ async function openRenderedDiff(arg?: unknown): Promise<void> {
     previewTheme: cfg.previewTheme,
     onlyChanges: cfg.defaultOnlyChanges,
     tocOpen: cfg.defaultShowToc,
+    reviewOpen: initialReviewState.comments.length > 0,
     baseRef: { kind: 'head' },
+    relativePath: fileName,
+    baseRefLabel: 'HEAD',
+    reviewState: initialReviewState,
     localResourceRoots,
     disposables: [],
   };
@@ -437,11 +475,23 @@ async function openRenderedDiff(arg?: unknown): Promise<void> {
         previewTheme?: PreviewTheme;
         onlyChanges?: boolean;
         tocOpen?: boolean;
+        reviewOpen?: boolean;
         startLine?: number;
         endLine?: number;
         newText?: string;
         requestId?: string;
         markdown?: string;
+        reviewState?: FileReviewState;
+        comments?: ReviewComment[];
+        generalNote?: string;
+        includeResolved?: boolean;
+        blockKey?: string;
+        kind?: 'added' | 'removed' | 'modified' | 'equal';
+        blockTag?: string;
+        heading?: string;
+        oldMarkdown?: string;
+        newMarkdown?: string;
+        text?: string;
       }) => {
         if (msg.type === 'stateChanged') {
           if (msg.mode === 'inline' || msg.mode === 'side-by-side') {
@@ -459,6 +509,9 @@ async function openRenderedDiff(arg?: unknown): Promise<void> {
           }
           if (typeof msg.tocOpen === 'boolean') {
             session.tocOpen = msg.tocOpen;
+          }
+          if (typeof msg.reviewOpen === 'boolean') {
+            session.reviewOpen = msg.reviewOpen;
           }
         } else if (msg.type === 'refresh') {
           void updatePanel(session);
@@ -486,6 +539,95 @@ async function openRenderedDiff(arg?: unknown): Promise<void> {
             requestId: msg.requestId,
             html: rendered.html,
             hasMermaid: rendered.hasMermaid,
+          });
+        } else if (msg.type === 'reviewStateChanged' && msg.reviewState) {
+          const nextState: FileReviewState = {
+            comments: Array.isArray(msg.reviewState.comments) ? msg.reviewState.comments : [],
+            generalNote:
+              typeof msg.reviewState.generalNote === 'string' ? msg.reviewState.generalNote : '',
+          };
+          session.reviewState = nextState;
+          saveReviewState(key, nextState);
+        } else if (msg.type === 'copyReviewPrompt') {
+          const prompt = buildReviewPrompt({
+            relativePath: session.relativePath,
+            baseRefLabel: session.baseRefLabel,
+            comments: msg.comments ?? session.reviewState.comments,
+            generalNote: msg.generalNote ?? session.reviewState.generalNote,
+            includeResolved: Boolean(msg.includeResolved),
+          });
+          if (!prompt) {
+            vscode.window.showInformationMessage('Add at least one review comment or general note first.');
+            return;
+          }
+          void vscode.env.clipboard.writeText(prompt).then(() => {
+            void session.panel.webview.postMessage({
+              type: 'reviewPromptCopied',
+              prompt,
+            });
+            vscode.window.showInformationMessage(
+              'Review prompt copied to clipboard — paste it into your AI agent.'
+            );
+          });
+        } else if (msg.type === 'requestReviewPromptPreview') {
+          const prompt = buildReviewPrompt({
+            relativePath: session.relativePath,
+            baseRefLabel: session.baseRefLabel,
+            comments: msg.comments ?? session.reviewState.comments,
+            generalNote: msg.generalNote ?? session.reviewState.generalNote,
+            includeResolved: Boolean(msg.includeResolved),
+          });
+          void session.panel.webview.postMessage({
+            type: 'reviewPromptPreview',
+            prompt,
+          });
+        } else if (msg.type === 'explainBlock' && typeof msg.requestId === 'string') {
+          const reqId = msg.requestId;
+          const blockKey = msg.blockKey ?? '';
+          void (async () => {
+            try {
+              const result = await explainBlockChange(
+                {
+                  relativePath: session.relativePath,
+                  baseRefLabel: session.baseRefLabel,
+                  kind: msg.kind ?? 'modified',
+                  blockTag: msg.blockTag,
+                  heading: msg.heading,
+                  oldMarkdown: msg.oldMarkdown ?? '',
+                  newMarkdown: msg.newMarkdown ?? '',
+                },
+                (chunk) => {
+                  void session.panel.webview.postMessage({
+                    type: 'explainChunk',
+                    requestId: reqId,
+                    blockKey,
+                    chunk,
+                  });
+                }
+              );
+              void session.panel.webview.postMessage({
+                type: 'explainDone',
+                requestId: reqId,
+                blockKey,
+                explanation: result.explanation,
+                providerLabel: result.providerLabel,
+                cached: result.cached,
+              });
+            } catch (err) {
+              const message = err instanceof Error ? err.message : String(err);
+              void session.panel.webview.postMessage({
+                type: 'explainError',
+                requestId: reqId,
+                blockKey,
+                error: message,
+              });
+            }
+          })();
+        } else if (msg.type === 'openAiSettings') {
+          void vscode.commands.executeCommand('workbench.action.openSettings', 'mdRenderedDiff.ai');
+        } else if (msg.type === 'copyText' && typeof msg.text === 'string') {
+          void vscode.env.clipboard.writeText(msg.text).then(() => {
+            vscode.window.showInformationMessage('Copied to clipboard.');
           });
         }
       }
@@ -547,6 +689,7 @@ async function selectBaseRefCommand(): Promise<void> {
 
 export function activate(context: vscode.ExtensionContext): void {
   extensionUri = context.extensionUri;
+  extensionContext = context;
   context.subscriptions.push(
     vscode.commands.registerCommand('mdRenderedDiff.open', openRenderedDiff),
     vscode.commands.registerCommand('mdRenderedDiff.selectBaseRef', selectBaseRefCommand)

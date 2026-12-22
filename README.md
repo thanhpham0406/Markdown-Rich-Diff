@@ -62,12 +62,15 @@ Reviewing Markdown changes in raw Git diff is noisy—especially when reviewing 
 - Click **`Zoom`** (or click any diagram/image) to open a full-viewport **Zoom & Pan Lightbox** with scroll-wheel zoom and drag-to-pan.
 
 ### Built for Long Documents & AI Coding Workflows
+- **PR-Style Review Comments → Copy Review Prompt (100% Offline):** Hover any block and click **`+ Comment`** to leave GitHub PR-style review notes (with Resolve, Edit, and Delete). Open the **Review** drawer on the toolbar to review all notes, add an optional General Note, and click **Copy Review Prompt** to paste a structured prompt directly into Antigravity, Cursor, Claude Code, or Copilot.
+- **✦ Explain Change (Opt-in AI):** Hover any added, removed, or modified block—especially **Mermaid diagrams**, **tables**, and **frontmatter**—and click **`✦ Explain`** for a concise streamed explanation right beneath the block. Works with **VS Code AI (`vscode.lm` / Copilot)** or **local Ollama / OpenAI-compatible BYOK** endpoints.
 - **Table of Contents (TOC):** Sidebar listing `h1`–`h4` headings with dots marking every section that contains changes.
 - **Only changes filter:** Hide unchanged paragraphs, tables, and lists with one click while keeping relevant section headings for context.
 - **Auto-refresh:** Watches both editor buffers and disk changes, updating automatically when an AI coding assistant edits a `.md` file.
 
-### Direct Editing & Styling Suggestions
-- **Edit directly in the preview:** Hover any block in the Working Tree pane (or double-click / toggle **Edit** on the toolbar) to edit Markdown, raw HTML, tables, Mermaid, KaTeX, or frontmatter in place.
+### Direct Editing, Insert Between Blocks & Styling Suggestions
+- **Edit directly in the preview:** Hover any block in the Working Tree pane (or double-click / toggle **Edit** on the toolbar) to edit Markdown, raw HTML, tables, Mermaid, KaTeX, or frontmatter in place using **Split Live Preview**, **Visual (WYSIWYG)**, or **Markdown** modes.
+- **Insert block between blocks:** Hover the gap between any two blocks (or above the first block) and click **`+ Add block`** to insert a new block right in place.
 - **Styling Suggestion Bar & `/` Slash Commands:** One-click Bold, Italic, Link, Alerts, Tables, Math, HTML Center, and **Image Picker** (replace existing images or insert new ones from your workspace). Type `/` on a new line for Notion-style styling autocomplete.
 
 ### Preview Themes, KaTeX Math & GitHub Alerts (100% Offline)
@@ -122,10 +125,16 @@ Reviewing Markdown changes in raw Git diff is noisy—especially when reviewing 
 | `mdRenderedDiff.previewTheme` | `"auto" \| "github" \| "paper"` | `"auto"` | Preview reading theme (`VS Code`, `GitHub`, or editorial `Paper`) |
 | `mdRenderedDiff.openLocation` | `"active" \| "beside"` | `"active"` | Open in the current editor tab group or split beside |
 | `mdRenderedDiff.autoRefresh` | `boolean` | `true` | Auto-refresh when the file changes in editor or on disk |
+| `mdRenderedDiff.aiProvider` | `"auto" \| "vscode" \| "openai-compatible"` | `"auto"` | AI provider for **Explain Change** (`auto` prefers VS Code AI, falls back to Ollama/OpenAI-compatible) |
+| `mdRenderedDiff.aiEndpoint` | `string` | `"http://localhost:11434/v1/chat/completions"` | Chat Completions URL for Ollama, LM Studio, OpenAI, or OpenRouter |
+| `mdRenderedDiff.aiModel` | `string` | `""` | Model name for **Explain Change** (e.g. `llama3.2`, `qwen2.5:7b`, `gpt-4o-mini`) |
+| `mdRenderedDiff.aiApiKey` | `string` | `""` | Optional Bearer API key for cloud OpenAI-compatible endpoints |
+| `mdRenderedDiff.aiLanguage` | `string` | `"auto"` | Response language for **Explain Change** (`auto`, `English`, `Vietnamese`, etc.) |
 
 ---
 
 ## Privacy & Performance
 
-- **100% Offline:** Mermaid and syntax highlighting are bundled locally inside the extension.
-- **Zero Telemetry:** No network requests, analytics, or external services—your documents never leave your machine.
+- **100% Offline Core:** Diffing, Mermaid, KaTeX, syntax highlighting, and **PR-Style Review Comments → Copy Review Prompt** run 100% locally inside the extension.
+- **Opt-in AI Only:** **Explain Change** only runs when you explicitly click `✦ Explain`, and supports local LLMs (Ollama / LM Studio) as well as VS Code's built-in `vscode.lm`.
+- **Zero Telemetry:** No analytics, tracking, or background network requests.

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0
+
+- Added **PR-Style Review Comments → Copy Review Prompt**: hover any block (Inline or Side-by-side) and click **+ Comment** to leave inline PR-style review notes with Resolve/Reopen, Edit, and Delete; open the **PR Review Drawer** on the toolbar to add an optional General Note, preview the prompt, and copy a structured review prompt (with line numbers, section headings, and before/after diff snippets) to paste directly into any AI coding agent (Antigravity, Cursor, Claude Code, Copilot). Comments persist per file in `workspaceState`.
+- Added **✦ Explain Change** (opt-in AI): hover any added, removed, or modified block (especially Mermaid diagrams, tables, and frontmatter) and click **✦ Explain** to stream a concise explanation right below the block. Supports **VS Code Language Model API (`vscode.lm` / Copilot)** and **Ollama / OpenAI-compatible BYOK** endpoints (`mdRenderedDiff.aiProvider`, `aiEndpoint`, `aiModel`, `aiApiKey`, `aiLanguage`) with SHA-256 diff caching.
+- Added **Insert Block Between Blocks**: hover the gap between any two blocks (or above the first block) to click **+ Add block** and open the inline editor directly in place with automatic Markdown blank-line spacing.
+
 ## 0.6.1
 
 - Added **3 editing modes** inside the inline block editor: **Split** (Markdown + real-time Live Preview using the extension's full Markdown, KaTeX, GitHub Alerts, and Mermaid renderer), **Visual** (WYSIWYG formatted editing), and **Markdown** (code-only).

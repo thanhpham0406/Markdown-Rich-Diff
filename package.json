@@ -2,7 +2,7 @@
   "name": "vscode-md-diff",
   "displayName": "Markdown Rich Diff Preview",
   "description": "Review Git diffs of Markdown files in rendered preview mode with Inline, Side-by-side, Mermaid diagram diff, TOC, and syntax highlighting.",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "publisher": "thanhpham0406",
   "license": "MIT",
   "repository": {
@@ -113,6 +113,36 @@
           ],
           "default": "active",
           "markdownDescription": "Where to open the Rendered Diff tab (`active` opens in the current editor group; `beside` splits into a new column)."
+        },
+        "mdRenderedDiff.aiProvider": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "vscode",
+            "openai-compatible"
+          ],
+          "default": "auto",
+          "markdownDescription": "AI provider for **Explain Change**. `auto` uses VS Code's built-in Language Model API (`vscode.lm` / Copilot) when available and falls back to the configured OpenAI-compatible / Ollama endpoint."
+        },
+        "mdRenderedDiff.aiEndpoint": {
+          "type": "string",
+          "default": "http://localhost:11434/v1/chat/completions",
+          "markdownDescription": "Chat Completions endpoint URL for `openai-compatible` mode (works with Ollama, LM Studio, OpenAI, OpenRouter, etc.)."
+        },
+        "mdRenderedDiff.aiModel": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Model name for `Explain Change` (e.g., `llama3.2`, `qwen2.5:7b`, `gpt-4o-mini`). Leave empty to auto-select in VS Code AI mode or use `llama3.2` for local Ollama."
+        },
+        "mdRenderedDiff.aiApiKey": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Optional Bearer API key for `openai-compatible` endpoints (leave empty for local Ollama / LM Studio)."
+        },
+        "mdRenderedDiff.aiLanguage": {
+          "type": "string",
+          "default": "auto",
+          "markdownDescription": "Response language for **Explain Change** (`auto` matches the document language, or specify e.g. `English`, `Vietnamese`)."
         }
       }
     },
