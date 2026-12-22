@@ -70,11 +70,12 @@ jobs:
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
         run: |
-          if [[ -z "${OVSX_PAT}" ]]; then
-            echo "::warning::Secret OVSX_PAT is not configured. Skipping Open VSX publish."
-            exit 0
+          if [[ -n "${OVSX_PAT}" ]]; then
+            npx --yes ovsx@latest publish "${{ steps.meta.outputs.vsix }}" -p "${OVSX_PAT}"
+          else
+            unset OVSX_PAT
+            npx --yes ovsx@latest publish "${{ steps.meta.outputs.vsix }}"
           fi
-          npx --yes ovsx publish "${{ steps.meta.outputs.vsix }}" -p "${OVSX_PAT}"
 
       - name: Create GitHub Release
         env:
