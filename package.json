@@ -2,7 +2,7 @@
   "name": "vscode-md-diff",
   "displayName": "Markdown Rich Diff Preview",
   "description": "Review Git diffs of Markdown files in rendered preview mode with Inline, Side-by-side, Mermaid diagram diff, TOC, and syntax highlighting.",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "publisher": "thanhpham0406",
   "license": "MIT",
   "repository": {
