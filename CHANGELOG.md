@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.1
+
+- Fixed **Paper** preview theme readability: crisp dark ink for inline code, code blocks, Mermaid source diff, syntax highlighting (`highlight.js`), card controls, and diff highlights, plus a clean light Mermaid diagram canvas and light node styling when VS Code is in Dark Mode.
+- Redesigned **GitHub** preview theme with authentic GitHub Dark (`#0d1117` / `#161b22`) and GitHub Light (`#ffffff` / `#f6f8fa`) palettes, heading dividers, pill inline code, bordered zebra tables, and GitHub diff tints so **VS Code**, **GitHub**, and **Paper** themes are clearly distinct.
+
 ## 0.7.0
 
 - Added **PR-Style Review Comments → Copy Review Prompt**: hover any block (Inline or Side-by-side) and click **+ Comment** to leave inline PR-style review notes with Resolve/Reopen, Edit, and Delete; open the **PR Review Drawer** on the toolbar to add an optional General Note, preview the prompt, and copy a structured review prompt (with line numbers, section headings, and before/after diff snippets) to paste directly into any AI coding agent (Antigravity, Cursor, Claude Code, Copilot). Comments persist per file in `workspaceState`.

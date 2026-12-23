@@ -757,12 +757,110 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
       font-size: 1.02em;
     }
 
-    /* Preview Theme: GitHub */
+    /* Preview Theme: GitHub (Authentic GitHub Dark / Light Markdown) */
     body[data-preview-theme="github"] .content {
+      background: #0d1117;
+      color: #e6edf3;
+      --border: #30363d;
+      --border-subtle: #30363d;
+      --border-strong: #484f58;
+      --surface-1: #161b22;
+      --surface-2: #21262d;
+      --surface-subtle: #161b22;
+      --surface-hover: #21262d;
+      --code-bg: #161b22;
+      --muted: #8b949e;
+      --ins-bg: rgba(46, 160, 67, 0.28);
+      --ins-line-bg: rgba(46, 160, 67, 0.14);
+      --ins-border: #3fb950;
+      --del-bg: rgba(248, 81, 73, 0.28);
+      --del-line-bg: rgba(248, 81, 73, 0.14);
+      --del-border: #f85149;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
     }
 
-    body[data-preview-theme="github"] .markdown-body th,
+    body.vscode-light[data-preview-theme="github"] .content {
+      background: #ffffff;
+      color: #1f2328;
+      --border: #d0d7de;
+      --border-subtle: #d0d7de;
+      --border-strong: #afb8c1;
+      --surface-1: #f6f8fa;
+      --surface-2: #eaeef2;
+      --surface-subtle: #f6f8fa;
+      --surface-hover: #eaeef2;
+      --code-bg: #f6f8fa;
+      --muted: #656d76;
+      --ins-bg: rgba(46, 160, 67, 0.22);
+      --ins-line-bg: rgba(46, 160, 67, 0.1);
+      --ins-border: #1a7f37;
+      --del-bg: rgba(248, 81, 73, 0.2);
+      --del-line-bg: rgba(248, 81, 73, 0.09);
+      --del-border: #cf222e;
+    }
+
+    body[data-preview-theme="github"] .markdown-body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+      font-size: 15px;
+      line-height: 1.6;
+    }
+
+    body[data-preview-theme="github"] .markdown-body h1,
+    body[data-preview-theme="github"] .markdown-body h2 {
+      padding-bottom: 0.3em;
+      border-bottom: 1px solid var(--border-subtle);
+      font-weight: 600;
+    }
+
+    body[data-preview-theme="github"] .markdown-body a {
+      color: #58a6ff;
+    }
+
+    body.vscode-light[data-preview-theme="github"] .markdown-body a {
+      color: #0969da;
+    }
+
+    body[data-preview-theme="github"] .markdown-body blockquote {
+      border-left: 0.25em solid var(--border-subtle);
+      color: var(--muted);
+      background: transparent;
+      padding: 0 1em;
+    }
+
+    body[data-preview-theme="github"] .markdown-body code {
+      background: rgba(110, 118, 129, 0.34);
+      color: #e6edf3;
+      border-radius: 6px;
+      padding: 0.18em 0.42em;
+    }
+
+    body.vscode-light[data-preview-theme="github"] .markdown-body code {
+      background: rgba(175, 184, 193, 0.24);
+      color: #1f2328;
+    }
+
+    body[data-preview-theme="github"] .markdown-body pre {
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 6px;
+    }
+
+    body.vscode-light[data-preview-theme="github"] .markdown-body pre {
+      background: #f6f8fa;
+      border: 1px solid #d0d7de;
+    }
+
+    body[data-preview-theme="github"] .markdown-body pre code {
+      background: transparent;
+      padding: 0;
+    }
+
+    body[data-preview-theme="github"] .markdown-body th {
+      background: var(--surface-1);
+      border: 1px solid var(--border-subtle);
+      font-weight: 600;
+    }
+
     body[data-preview-theme="github"] .markdown-body td {
       border: 1px solid var(--border-subtle);
     }
@@ -771,26 +869,50 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
       background: var(--surface-1);
     }
 
-    /* Preview Theme: Paper (Editorial / Newsprint) */
+    body[data-preview-theme="github"] .sbs-header {
+      background: #161b22;
+      border-bottom: 1px solid #30363d;
+    }
+
+    body.vscode-light[data-preview-theme="github"] .sbs-header {
+      background: #f6f8fa;
+      border-bottom: 1px solid #d0d7de;
+    }
+
+    body[data-preview-theme="github"] .mermaid-visual {
+      background: #0d1117;
+    }
+
+    body.vscode-light[data-preview-theme="github"] .mermaid-visual {
+      background: #ffffff;
+    }
+
+    /* Preview Theme: Paper (Editorial / Newsprint — always crisp light ink on warm paper) */
     body[data-preview-theme="paper"] .content {
       background: #f8f6f1;
       color: #1f2328;
-      --border-subtle: rgba(31, 35, 40, 0.12);
-      --border-strong: rgba(31, 35, 40, 0.24);
-      --surface-1: rgba(31, 35, 40, 0.035);
-      --surface-2: rgba(31, 35, 40, 0.065);
-      --surface-hover: rgba(31, 35, 40, 0.1);
-      --code-bg: rgba(31, 35, 40, 0.055);
-      --ins-bg: rgba(46, 160, 67, 0.22);
-      --ins-line-bg: rgba(46, 160, 67, 0.1);
-      --del-bg: rgba(248, 81, 73, 0.2);
-      --del-line-bg: rgba(248, 81, 73, 0.09);
+      --border: rgba(31, 35, 40, 0.14);
+      --border-subtle: rgba(31, 35, 40, 0.14);
+      --border-strong: rgba(31, 35, 40, 0.26);
+      --surface-1: #f1eee7;
+      --surface-2: #e8e4da;
+      --surface-subtle: #f1eee7;
+      --surface-hover: #e2ddd2;
+      --code-bg: #efece4;
+      --muted: #57606a;
+      --ins-bg: rgba(34, 153, 84, 0.22);
+      --ins-line-bg: rgba(34, 153, 84, 0.11);
+      --ins-border: #1a7f37;
+      --del-bg: rgba(217, 56, 58, 0.2);
+      --del-line-bg: rgba(217, 56, 58, 0.09);
+      --del-border: #cf222e;
     }
 
     body[data-preview-theme="paper"] .markdown-body {
       font-family: Georgia, "Iowan Old Style", "Palatino Linotype", Cambria, "Times New Roman", serif;
       font-size: 15.5px;
       line-height: 1.8;
+      color: #1f2328;
     }
 
     body[data-preview-theme="paper"] .markdown-body h1,
@@ -806,22 +928,120 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
       color: #0969da;
     }
 
+    body[data-preview-theme="paper"] .markdown-body blockquote {
+      color: #4b5563;
+      border-left-color: #c7bfb0;
+      background: rgba(31, 35, 40, 0.03);
+    }
+
+    body[data-preview-theme="paper"] .markdown-body code {
+      color: #24292f !important;
+      background: #ebe6da;
+      border: 1px solid rgba(31, 35, 40, 0.09);
+    }
+
+    body[data-preview-theme="paper"] .markdown-body pre {
+      background: #f1eee6;
+      border: 1px solid #dcd6c8;
+      color: #24292f;
+    }
+
+    body[data-preview-theme="paper"] .markdown-body pre code {
+      color: #24292f !important;
+      background: transparent;
+      border: none;
+    }
+
+    body[data-preview-theme="paper"] .markdown-body ins,
+    body[data-preview-theme="paper"] .markdown-body ins code {
+      color: #11451e !important;
+    }
+
+    body[data-preview-theme="paper"] .markdown-body del,
+    body[data-preview-theme="paper"] .markdown-body del code {
+      color: #8c1d18 !important;
+    }
+
     body[data-preview-theme="paper"] .sbs-header {
       background: #f2efe8;
       color: #1f2328;
     }
 
-    body[data-preview-theme="paper"] .hljs-keyword,
-    body[data-preview-theme="paper"] .hljs-selector-tag { color: #a626a4; }
-    body[data-preview-theme="paper"] .hljs-string,
-    body[data-preview-theme="paper"] .hljs-attr { color: #50a14f; }
-    body[data-preview-theme="paper"] .hljs-number,
-    body[data-preview-theme="paper"] .hljs-literal,
-    body[data-preview-theme="paper"] .hljs-type { color: #986801; }
-    body[data-preview-theme="paper"] .hljs-variable,
-    body[data-preview-theme="paper"] .hljs-name { color: #e45649; }
-    body[data-preview-theme="paper"] .hljs-built_in,
-    body[data-preview-theme="paper"] .hljs-title { color: #4078f2; }
+    body[data-preview-theme="paper"] .mermaid-card,
+    body[data-preview-theme="paper"] .md-frontmatter {
+      background: #f3f0e8;
+      border-color: #dcd6c8;
+      color: #1f2328;
+    }
+
+    body[data-preview-theme="paper"] .mermaid-card-bar,
+    body[data-preview-theme="paper"] .md-frontmatter summary {
+      background: #e9e4d9;
+      border-color: #dcd6c8;
+      color: #1f2328;
+      opacity: 1;
+    }
+
+    body[data-preview-theme="paper"] .mermaid-label,
+    body[data-preview-theme="paper"] .mermaid-pane-title,
+    body[data-preview-theme="paper"] .fm-key,
+    body[data-preview-theme="paper"] .fm-val {
+      color: #2c323a;
+      opacity: 0.9;
+    }
+
+    body[data-preview-theme="paper"] .mermaid-visual {
+      background: #fdfcf9;
+    }
+
+    body[data-preview-theme="paper"] .mermaid-pane {
+      background: #f8f6f1;
+      border-color: #dcd6c8;
+    }
+
+    body[data-preview-theme="paper"] .mermaid-card button,
+    body[data-preview-theme="paper"] .add-block-btn {
+      color: #24292f;
+      background: #f8f6f1;
+      border-color: #cfc8b8;
+    }
+
+    body[data-preview-theme="paper"] .mermaid-card button.active {
+      background: #1f2328;
+      color: #ffffff;
+      border-color: #1f2328;
+    }
+
+    body[data-preview-theme="paper"] .mermaid-source pre,
+    body[data-preview-theme="paper"] .mermaid-source code {
+      color: #24292f !important;
+      background: #f5f2ea;
+    }
+
+    body[data-preview-theme="paper"] .block-actions,
+    body[data-preview-theme="paper"] .pr-comment-card,
+    body[data-preview-theme="paper"] .pr-comment-composer {
+      background: #fdfcf9;
+      color: #1f2328;
+      border-color: #cfc8b8;
+    }
+
+    body[data-preview-theme="paper"] .block-action-btn,
+    body[data-preview-theme="paper"] .pr-mini-btn {
+      color: #24292f;
+    }
+
+    body[data-preview-theme="paper"] .pr-comment-header {
+      background: #efece4;
+      color: #4b5563;
+      border-bottom-color: #dcd6c8;
+    }
+
+    body[data-preview-theme="paper"] .ai-explain-card {
+      background: #f6f3ff;
+      color: #1f2328;
+      border-color: rgba(124, 58, 237, 0.35);
+    }
 
     /* Toolbar theme select */
     .theme-select {
@@ -1689,11 +1909,18 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
     .hljs-comment, .hljs-quote { color: #7f848e; font-style: italic; }
     .hljs-variable, .hljs-name, .hljs-deletion { color: #e06c75; }
     .hljs-built_in, .hljs-title { color: #61afef; }
-    body.vscode-light .hljs-keyword, body.vscode-light .hljs-selector-tag { color: #a626a4; }
-    body.vscode-light .hljs-string, body.vscode-light .hljs-attr { color: #50a14f; }
-    body.vscode-light .hljs-number, body.vscode-light .hljs-literal, body.vscode-light .hljs-type { color: #986801; }
-    body.vscode-light .hljs-variable, body.vscode-light .hljs-name { color: #e45649; }
-    body.vscode-light .hljs-built_in, body.vscode-light .hljs-title { color: #4078f2; }
+    body.vscode-light .hljs-keyword, body.vscode-light .hljs-selector-tag, body.vscode-light .hljs-title.function_,
+    body[data-preview-theme="paper"] .hljs-keyword, body[data-preview-theme="paper"] .hljs-selector-tag, body[data-preview-theme="paper"] .hljs-title.function_ { color: #8250df; }
+    body.vscode-light .hljs-string, body.vscode-light .hljs-attr, body.vscode-light .hljs-addition,
+    body[data-preview-theme="paper"] .hljs-string, body[data-preview-theme="paper"] .hljs-attr, body[data-preview-theme="paper"] .hljs-addition { color: #116329; }
+    body.vscode-light .hljs-number, body.vscode-light .hljs-literal, body.vscode-light .hljs-type,
+    body[data-preview-theme="paper"] .hljs-number, body[data-preview-theme="paper"] .hljs-literal, body[data-preview-theme="paper"] .hljs-type { color: #953800; }
+    body.vscode-light .hljs-comment, body.vscode-light .hljs-quote,
+    body[data-preview-theme="paper"] .hljs-comment, body[data-preview-theme="paper"] .hljs-quote { color: #6e7781; font-style: italic; }
+    body.vscode-light .hljs-variable, body.vscode-light .hljs-name, body.vscode-light .hljs-deletion,
+    body[data-preview-theme="paper"] .hljs-variable, body[data-preview-theme="paper"] .hljs-name, body[data-preview-theme="paper"] .hljs-deletion { color: #cf222e; }
+    body.vscode-light .hljs-built_in, body.vscode-light .hljs-title,
+    body[data-preview-theme="paper"] .hljs-built_in, body[data-preview-theme="paper"] .hljs-title { color: #0550ae; }
 
     /* Frontmatter key-value card */
     .md-frontmatter {
@@ -1862,27 +2089,27 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
       filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.32));
     }
 
-    body:not(.vscode-light) .mermaid-render .node rect,
-    body:not(.vscode-light) .zoom-canvas .node rect {
+    body:not(.vscode-light):not([data-preview-theme="paper"]) .mermaid-render .node rect,
+    body:not(.vscode-light):not([data-preview-theme="paper"]) .zoom-canvas .node rect {
       fill: #211f29 !important;
       stroke: #e0527c !important;
     }
 
-    body:not(.vscode-light) .mermaid-render .node polygon,
-    body:not(.vscode-light) .zoom-canvas .node polygon {
+    body:not(.vscode-light):not([data-preview-theme="paper"]) .mermaid-render .node polygon,
+    body:not(.vscode-light):not([data-preview-theme="paper"]) .zoom-canvas .node polygon {
       fill: #241e2e !important;
       stroke: #a855f7 !important;
     }
 
-    body:not(.vscode-light) .mermaid-render .actor,
-    body:not(.vscode-light) .zoom-canvas .actor {
+    body:not(.vscode-light):not([data-preview-theme="paper"]) .mermaid-render .actor,
+    body:not(.vscode-light):not([data-preview-theme="paper"]) .zoom-canvas .actor {
       fill: #23212c !important;
       stroke: #8b9ab5 !important;
       filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.3));
     }
 
-    body:not(.vscode-light) .mermaid-render .edgeLabel rect,
-    body:not(.vscode-light) .zoom-canvas .edgeLabel rect {
+    body:not(.vscode-light):not([data-preview-theme="paper"]) .mermaid-render .edgeLabel rect,
+    body:not(.vscode-light):not([data-preview-theme="paper"]) .zoom-canvas .edgeLabel rect {
       fill: #2b2d3a !important;
       opacity: 0.95 !important;
       rx: 4px;
@@ -1890,17 +2117,36 @@ export function buildWebviewHtml(options: WebviewRenderOptions): string {
     }
 
     body.vscode-light .mermaid-render .node rect,
-    body.vscode-light .zoom-canvas .node rect {
+    body.vscode-light .zoom-canvas .node rect,
+    body[data-preview-theme="paper"] .mermaid-render .node rect,
+    body[data-preview-theme="paper"] .zoom-canvas .node rect {
       fill: #ffffff !important;
       stroke: #3b82f6 !important;
       filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.08));
     }
 
     body.vscode-light .mermaid-render .node polygon,
-    body.vscode-light .zoom-canvas .node polygon {
+    body.vscode-light .zoom-canvas .node polygon,
+    body[data-preview-theme="paper"] .mermaid-render .node polygon,
+    body[data-preview-theme="paper"] .zoom-canvas .node polygon {
       fill: #f5f3ff !important;
       stroke: #8b5cf6 !important;
       filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.08));
+    }
+
+    body[data-preview-theme="paper"] .mermaid-render .actor,
+    body[data-preview-theme="paper"] .zoom-canvas .actor {
+      fill: #ffffff !important;
+      stroke: #475569 !important;
+      filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.08));
+    }
+
+    body[data-preview-theme="paper"] .mermaid-render .edgeLabel rect,
+    body[data-preview-theme="paper"] .zoom-canvas .edgeLabel rect {
+      fill: #f8f6f1 !important;
+      opacity: 0.96 !important;
+      rx: 4px;
+      ry: 4px;
     }
 
     .mermaid-error {
